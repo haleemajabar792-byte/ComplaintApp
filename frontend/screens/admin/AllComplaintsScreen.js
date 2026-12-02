@@ -1,148 +1,172 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
-  TextInput, ActivityIndicator, RefreshControl, StatusBar, Alert,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TouchableOpacity,
+  TextInput,
+  RefreshControl,
+  ScrollView,
+  ActivityIndicator,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
-import { API_URL } from '../../config/api';
+import apiClient, { extractErrorMessage } from '../../services/apiClient';
+import { StatusBadge, PriorityBadge } from '../../components/Badges';
+import { LoadingState, EmptyState, ErrorBanner } from '../../components/StateViews';
+import { COLORS } from '../../theme/theme';
 
-const STATUS_FILTERS = ['All', 'Pending', 'In Progress', 'Resolved'];
+const STATUS_FILTERS = [
+  { key: 'All', label: 'All' },
+  { key: 'Submitted', label: 'Submitted' },
+  { key: 'Pending', label: 'Pending' },
+  { key: 'In Progress', label: 'In Progress' },
+  { key: 'Forwarded to Department', label: 'Forwarded' },
+  { key: 'Reopened', label: 'Reopened' },
+  { key: 'history', label: 'Resolved / History' },
+];
 
 export default function AllComplaintsScreen({ navigation }) {
   const [complaints, setComplaints] = useState([]);
-  const [filtered, setFiltered] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasNext, setHasNext] = useState(false);
+  const [total, setTotal] = useState(0);
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sort, setSort] = useState('queue');
 
-  const fetchComplaints = useCallback(async () => {
-    try {
-      const token = await AsyncStorage.getItem('token');
-      console.log("Fetching all complaints for admin...");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-      const res = await axios.get(`${API_URL}/api/admin/complaints`, {
-        headers: { Authorization: `Bearer ${token}` },
-        timeout: 8000,
-      });
+  const fetchComplaints = useCallback(
+    async ({ pageNum = 1, append = false } = {}) => {
+      try {
+        setErrorMsg('');
+        const params = { page: pageNum, limit: 20, sort };
+        if (statusFilter !== 'All') params.status = statusFilter;
+        if (search.trim()) params.search = search.trim();
 
-      const data = res.data.complaints || res.data || [];
-      console.log(`Loaded ${data.length} complaints`);
+        const res = await apiClient.get('/admin/complaints', { params });
+        const rows = res.data?.complaints || [];
+        const meta = res.data?.meta || {};
 
-      setComplaints(data);
-      setFiltered(data);
-    } catch (error) {
-      console.error("Admin Complaints Fetch Error:", error.response?.data || error.message);
-      
-      // Show error to user
-      Alert.alert("Error", "Failed to load complaints from server.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+        setComplaints((prev) => (append ? [...prev, ...rows] : rows));
+        setPage(pageNum);
+        setHasNext(Boolean(meta.hasNext));
+        setTotal(meta.total ?? rows.length);
+      } catch (err) {
+        setErrorMsg(extractErrorMessage(err, 'Failed to load complaint queue.'));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setLoadingMore(false);
+      }
+    },
+    [statusFilter, search, sort]
+  );
 
-  useEffect(() => {
-    fetchComplaints();
-  }, [fetchComplaints]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchComplaints({ pageNum: 1, append: false });
+    }, [fetchComplaints])
+  );
 
-  // Search & Filter
-  useEffect(() => {
-    let result = [...complaints];
-
-    if (statusFilter !== 'All') {
-      result = result.filter(c => 
-        c.status?.toLowerCase() === statusFilter.toLowerCase()
-      );
-    }
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(c =>
-        (c.title || '').toLowerCase().includes(q) ||
-        (c.studentName || '').toLowerCase().includes(q)
-      );
-    }
-
-    setFiltered(result);
-  }, [search, statusFilter, complaints]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchComplaints();
-  };
-
-  const goToDetail = (item) => {
-    navigation.navigate('ComplaintDetailAdmin', { complaint: item });
+  const cycleSort = () => {
+    const order = ['queue', 'newest', 'oldest', 'priority'];
+    setSort(order[(order.indexOf(sort) + 1) % order.length]);
   };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
 
       <View style={styles.header}>
-        <Text style={styles.title}>All Complaints</Text>
-        <View style={styles.countPill}>
-          <Text style={styles.countText}>{filtered.length}</Text>
+        <View>
+          <Text style={styles.title}>Complaint Queue</Text>
+          <Text style={styles.subtitle}>{total} total • Sorted by {sort.toUpperCase()}</Text>
         </View>
+        <TouchableOpacity style={styles.sortBtn} onPress={cycleSort}>
+          <Ionicons name="swap-vertical-outline" size={15} color={COLORS.adminAccent} />
+          <Text style={styles.sortText}>{sort.toUpperCase()}</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Search */}
       <View style={styles.searchRow}>
-        <Ionicons name="search-outline" size={17} color="#6b7280" style={{ marginRight: 8 }} />
+        <Ionicons name="search-outline" size={17} color={COLORS.textMuted} style={{ marginRight: 8 }} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Search by title or student..."
-          placeholderTextColor="#374151"
+          placeholder="Search ticket #, title, student, roll no..."
+          placeholderTextColor={COLORS.placeholder}
           value={search}
           onChangeText={setSearch}
+          returnKeyType="search"
+          onSubmitEditing={() => fetchComplaints({ pageNum: 1, append: false })}
         />
+        {!!search && (
+          <TouchableOpacity onPress={() => setSearch('')}>
+            <Ionicons name="close-circle" size={17} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        )}
       </View>
 
-      {/* Status Filters */}
-      <View style={styles.chipsScroll}>
-        {STATUS_FILTERS.map(f => (
-          <TouchableOpacity
-            key={f}
-            style={[styles.chip, statusFilter === f && styles.chipActive]}
-            onPress={() => setStatusFilter(f)}
-          >
-            <Text style={[styles.chipText, statusFilter === f && styles.chipTextActive]}>{f}</Text>
-          </TouchableOpacity>
-        ))}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
+        {STATUS_FILTERS.map((f) => {
+          const active = statusFilter === f.key;
+          return (
+            <TouchableOpacity
+              key={f.key}
+              style={[styles.chip, active && styles.chipActive]}
+              onPress={() => setStatusFilter(f.key)}
+            >
+              <Text style={[styles.chipText, active && { color: '#fff' }]}>{f.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      <View style={{ paddingHorizontal: 16 }}>
+        <ErrorBanner message={errorMsg} onRetry={() => fetchComplaints({ pageNum: 1, append: false })} />
       </View>
 
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#6366f1" />
-        </View>
+        <LoadingState message="Loading complaint queue..." color={COLORS.adminAccent} />
+      ) : complaints.length === 0 ? (
+        <EmptyState title="No complaints match" subtitle="Adjust your search or status filter." />
       ) : (
         <FlatList
-          data={filtered}
-          keyExtractor={item => item._id || item.id || Math.random().toString()}
+          data={complaints}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchComplaints({ pageNum: 1, append: false }); }} tintColor={COLORS.adminAccent} />}
+          onEndReached={() => { if (hasNext && !loadingMore) { setLoadingMore(true); fetchComplaints({ pageNum: page + 1, append: true }); } }}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={COLORS.adminAccent} style={{ marginVertical: 12 }} /> : null}
           renderItem={({ item }) => (
-            <TouchableOpacity style={styles.card} onPress={() => goToDetail(item)}>
+            <TouchableOpacity
+              style={styles.card}
+              onPress={() => navigation.navigate('ComplaintDetailAdmin', { complaintId: item.id, complaint: item })}
+              activeOpacity={0.8}
+            >
               <View style={styles.cardTop}>
-                <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
-                <Text style={styles.cardDate}>
-                  {item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '—'}
-                </Text>
+                <Text style={styles.ticket}>{item.ticketNumber}</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <StatusBadge status={item.status} compact />
+                  <PriorityBadge priority={item.priority} />
+                </View>
               </View>
-              <Text style={styles.studentName}>By: {item.studentName || 'Student'}</Text>
-              <Text style={styles.status}>{item.status || 'Pending'}</Text>
+              <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+              <View style={styles.cardBottom}>
+                <Text style={styles.metaText}>{item.studentName} • {item.categoryName}</Text>
+                <Text style={styles.metaText}>{item.departmentName || 'Unassigned'}</Text>
+              </View>
             </TouchableOpacity>
           )}
-          contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons name="document-outline" size={50} color="#374151" />
-              <Text style={styles.emptyText}>No complaints found</Text>
-            </View>
-          }
         />
       )}
     </SafeAreaView>
@@ -150,41 +174,63 @@ export default function AllComplaintsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0b0f19' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', padding: 20, paddingBottom: 10 },
-  title: { fontSize: 22, fontWeight: '800', color: '#ffffff', flex: 1 },
-  countPill: { backgroundColor: '#6366f1', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
-  countText: { color: '#fff', fontWeight: '700' },
-
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 10,
+  },
+  title: { fontSize: 22, fontWeight: '800', color: COLORS.textPrimary },
+  subtitle: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
+  sortBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.adminSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  sortText: { color: COLORS.adminAccent, fontSize: 11, fontWeight: '700' },
   searchRow: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 12,
-    marginHorizontal: 20, marginBottom: 12, paddingHorizontal: 14, height: 46,
-  },
-  searchInput: { flex: 1, color: '#fff', fontSize: 14 },
-
-  chipsScroll: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20, marginBottom: 12 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  chipActive: { backgroundColor: '#6366f1', borderColor: '#6366f1' },
-  chipText: { color: '#9ca3af', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#fff' },
-
-  list: { paddingHorizontal: 20, paddingBottom: 30, gap: 12 },
-
-  card: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 12,
-    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    marginHorizontal: 16,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    height: 44,
   },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between' },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: '#fff', flex: 1, marginRight: 8 },
-  cardDate: { fontSize: 11, color: '#6b7280' },
-  studentName: { color: '#9ca3af', fontSize: 12, marginTop: 6 },
-  status: { color: '#f59e0b', fontSize: 12, fontWeight: '600', marginTop: 4 },
-
-  empty: { alignItems: 'center', marginTop: 80 },
-  emptyText: { color: '#6b7280', fontSize: 15, marginTop: 10 },
+  searchInput: { flex: 1, color: COLORS.textPrimary, fontSize: 13 },
+  chipScroll: { maxHeight: 38, marginBottom: 10 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  chipActive: { backgroundColor: COLORS.adminAccent, borderColor: COLORS.adminAccent },
+  chipText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  list: { paddingHorizontal: 16, paddingBottom: 24 },
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  ticket: { fontSize: 12, fontWeight: '800', color: COLORS.adminAccent },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 8 },
+  cardBottom: { flexDirection: 'row', justifyContent: 'space-between' },
+  metaText: { fontSize: 11, color: COLORS.textMuted },
 });

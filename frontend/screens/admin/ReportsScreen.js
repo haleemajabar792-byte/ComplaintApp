@@ -1,191 +1,178 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl, StatusBar,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
-import { API_URL } from '../../config/api';
+import apiClient, { extractErrorMessage } from '../../services/apiClient';
+import { LoadingState, ErrorBanner } from '../../components/StateViews';
+import { COLORS } from '../../theme/theme';
 
 export default function ReportsScreen() {
   const [data, setData] = useState(null);
-  const [feedbackStats, setFeedbackStats] = useState(null);
   const [recentFeedbacks, setRecentFeedbacks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const fetchReports = useCallback(async () => {
     try {
-      const token = await AsyncStorage.getItem('token');
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const [statsRes, feedbackRes, allFeedbackRes] = await Promise.all([
-        axios.get(`${API_URL}/api/admin/dashboard/stats`, { headers, timeout: 8000 }),
-        axios.get(`${API_URL}/api/feedback/stats`, { headers, timeout: 6000 }).catch(() => ({ data: {} })),
-        axios.get(`${API_URL}/api/feedback/all`, { headers, timeout: 6000 }).catch(() => ({ data: {} })),
+      setErrorMsg('');
+      const [statsRes, allFbRes] = await Promise.all([
+        apiClient.get('/admin/dashboard/stats'),
+        apiClient.get('/feedback/all', { params: { limit: 5 } }).catch(() => ({ data: {} })),
       ]);
-
-      const payload = statsRes.data.stats || statsRes.data;
-      setData(payload);
-      setFeedbackStats(feedbackRes.data?.stats || payload?.feedback || null);
-      setRecentFeedbacks(allFeedbackRes.data?.feedbacks || []);
-    } catch (error) {
-      console.error('Reports Error:', error.response?.data || error.message);
+      setData(statsRes.data?.stats || statsRes.data);
+      setRecentFeedbacks(allFbRes.data?.feedbacks || []);
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err, 'Failed to load analytics reports.'));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchReports();
-  };
+  useFocusEffect(
+    useCallback(() => {
+      fetchReports();
+    }, [fetchReports])
+  );
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#f59e0b" />
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <LoadingState message="Generating reports..." color={COLORS.adminAccent} />
       </SafeAreaView>
     );
   }
 
   const total = data?.total || 0;
-  const pending = data?.pending || 0;
-  const inProgress = data?.inProgress || 0;
-  const resolved = data?.resolved || 0;
-  const closed = data?.closed || 0;
-  const resolutionRate = data?.resolutionRate ?? (total > 0 ? Math.round(((resolved + closed) / total) * 100) : 0);
-
-  const avgRating = feedbackStats?.averageRating ? parseFloat(feedbackStats.averageRating).toFixed(1) : '5.0';
-  const totalReviews = feedbackStats?.totalFeedback || 0;
+  const resolved = (data?.resolved || 0) + (data?.closed || 0);
+  const resolutionRate = data?.resolutionRate ?? 0;
+  const avgRating = data?.feedback?.averageRating ?? 0;
+  const totalReviews = data?.feedback?.totalFeedback ?? 0;
   const departments = data?.departments || [];
+  const categories = data?.categories || [];
+  const monthlyTrend = data?.monthlyTrend || [];
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
-      <ScrollView 
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
+      <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#f59e0b" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchReports(); }} tintColor={COLORS.adminAccent} />}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.header}>
-          <Text style={styles.title}>System Analytics & Reports</Text>
-          <Text style={styles.subtitle}>Comprehensive performance, routing, and feedback insights</Text>
-        </View>
+        <Text style={styles.title}>Analytics & Reports</Text>
+        <Text style={styles.subtitle}>Resolution performance, department workload, and satisfaction</Text>
 
-        {/* Resolution Rate Highlight Card */}
+        <ErrorBanner message={errorMsg} onRetry={fetchReports} />
+
         <View style={styles.rateCard}>
           <View>
             <Text style={styles.rateLabel}>Resolution Rate</Text>
             <Text style={styles.rateNumber}>{resolutionRate}%</Text>
-            <Text style={styles.rateSub}>{resolved + closed} of {total} cases resolved</Text>
+            <Text style={styles.rateSub}>{resolved} of {total} cases resolved • Avg {data?.avgResolutionHours ?? 0}h</Text>
           </View>
           <View style={styles.rateIconCircle}>
-            <Ionicons name="pie-chart" size={32} color="#10b981" />
+            <Ionicons name="pie-chart" size={30} color={COLORS.success} />
           </View>
         </View>
 
-        {/* Status Breakdown Grid */}
         <Text style={styles.sectionTitle}>Status Breakdown</Text>
-        <View style={styles.statsContainer}>
-          <View style={styles.statBox}>
-            <Text style={styles.statNumber}>{total}</Text>
-            <Text style={styles.statLabel}>Total Complaints</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { color: '#f59e0b' }]}>{pending}</Text>
-            <Text style={styles.statLabel}>Pending Review</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { color: '#6366f1' }]}>{inProgress}</Text>
-            <Text style={styles.statLabel}>In Progress</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { color: '#10b981' }]}>{resolved}</Text>
-            <Text style={styles.statLabel}>Resolved</Text>
-          </View>
+        <View style={styles.grid}>
+          {[
+            { label: 'Submitted / Pending', val: (data?.submitted || 0) + (data?.pending || 0), color: COLORS.warning },
+            { label: 'In Progress', val: data?.inProgress || 0, color: COLORS.info },
+            { label: 'Forwarded', val: data?.forwarded || 0, color: '#06b6d4' },
+            { label: 'Resolved / Closed', val: resolved, color: COLORS.success },
+            { label: 'Reopened', val: data?.reopened || 0, color: '#f97316' },
+            { label: 'Rejected', val: data?.rejected || 0, color: COLORS.danger },
+          ].map((box) => (
+            <View key={box.label} style={styles.statBox}>
+              <Text style={[styles.statNum, { color: box.color }]}>{box.val}</Text>
+              <Text style={styles.statLbl}>{box.label}</Text>
+            </View>
+          ))}
         </View>
 
-        {/* ⭐ Student Satisfaction & Feedback */}
-        <Text style={styles.sectionTitle}>Student Satisfaction & Feedback</Text>
-        <View style={styles.feedbackCard}>
-          <View style={styles.feedbackTopRow}>
+        <Text style={styles.sectionTitle}>Student Satisfaction</Text>
+        <View style={styles.card}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <View>
-              <Text style={styles.avgRatingText}>{avgRating}</Text>
-              <View style={styles.starsRow}>
-                {[1, 2, 3, 4, 5].map(s => (
-                  <Ionicons
-                    key={s}
-                    name={s <= Math.round(parseFloat(avgRating)) ? 'star' : 'star-outline'}
-                    size={16}
-                    color="#f59e0b"
-                  />
-                ))}
-              </View>
-              <Text style={styles.reviewCountText}>{totalReviews} total student review{totalReviews !== 1 ? 's' : ''}</Text>
+              <Text style={styles.avgText}>{Number(avgRating).toFixed(1)} / 5.0</Text>
+              <Text style={styles.metaText}>{totalReviews} total review{totalReviews !== 1 ? 's' : ''}</Text>
             </View>
-            <View style={styles.feedbackBadge}>
-              <Ionicons name="ribbon-outline" size={20} color="#f59e0b" />
-              <Text style={styles.feedbackBadgeText}>Quality Score</Text>
-            </View>
+            <Ionicons name="star" size={28} color={COLORS.warning} />
           </View>
-
-          {/* Recent feedback comments */}
-          {recentFeedbacks.length > 0 && (
-            <View style={styles.reviewsList}>
-              <Text style={styles.recentReviewsTitle}>Recent Student Reviews:</Text>
-              {recentFeedbacks.slice(0, 3).map((fb, idx) => (
-                <View key={fb.FeedbackID || idx} style={styles.reviewItem}>
-                  <View style={styles.reviewItemHeader}>
-                    <Text style={styles.reviewerName}>{fb.StudentName || 'Student'}</Text>
-                    <View style={styles.starsRowMini}>
-                      {[1, 2, 3, 4, 5].map(s => (
-                        <Ionicons
-                          key={s}
-                          name={s <= fb.Rating ? 'star' : 'star-outline'}
-                          size={12}
-                          color="#f59e0b"
-                        />
-                      ))}
-                    </View>
-                  </View>
-                  {fb.Comments ? (
-                    <Text style={styles.reviewComment}>"{fb.Comments}"</Text>
-                  ) : (
-                    <Text style={styles.noReviewComment}>Rating submitted without comments</Text>
-                  )}
-                </View>
-              ))}
+          {recentFeedbacks.map((fb) => (
+            <View key={fb.id} style={styles.fbRow}>
+              <Text style={styles.fbHeader}>{fb.student_name} • {fb.rating} ★ ({fb.ticket_number})</Text>
+              {!!fb.comments && <Text style={styles.fbComment}>"{fb.comments}"</Text>}
             </View>
-          )}
+          ))}
         </View>
 
-        {/* Department Workload Breakdown */}
-        {departments.length > 0 && (
+        {categories.length > 0 && (
           <>
-            <Text style={styles.sectionTitle}>Department Workload</Text>
-            <View style={styles.deptCard}>
-              {departments.map((d) => {
-                const percentage = total > 0 ? Math.round((d.count / total) * 100) : 0;
+            <Text style={styles.sectionTitle}>Complaints by Category</Text>
+            <View style={styles.card}>
+              {categories.map((c) => {
+                const pct = total > 0 ? Math.round((c.count / total) * 100) : 0;
                 return (
-                  <View key={d.departmentId} style={styles.deptRow}>
-                    <View style={styles.deptTextRow}>
-                      <Text style={styles.deptName}>{d.departmentName}</Text>
-                      <Text style={styles.deptCount}>{d.count} complaints ({percentage}%)</Text>
+                  <View key={c.categoryId} style={styles.barRow}>
+                    <View style={styles.barTop}>
+                      <Text style={styles.barLabel}>{c.categoryName}</Text>
+                      <Text style={styles.barCount}>{c.count} ({pct}%)</Text>
                     </View>
-                    <View style={styles.progressTrack}>
-                      <View style={[styles.progressBar, { width: `${Math.max(percentage, 4)}%` }]} />
+                    <View style={styles.track}>
+                      <View style={[styles.fill, { width: `${Math.max(pct, 3)}%`, backgroundColor: COLORS.primary }]} />
                     </View>
                   </View>
                 );
               })}
+            </View>
+          </>
+        )}
+
+        {departments.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>Department Workload</Text>
+            <View style={styles.card}>
+              {departments.map((d) => {
+                const pct = total > 0 ? Math.round((d.count / total) * 100) : 0;
+                return (
+                  <View key={d.departmentId} style={styles.barRow}>
+                    <View style={styles.barTop}>
+                      <Text style={styles.barLabel}>{d.departmentName}</Text>
+                      <Text style={styles.barCount}>{d.count} ({pct}%)</Text>
+                    </View>
+                    <View style={styles.track}>
+                      <View style={[styles.fill, { width: `${Math.max(pct, 3)}%`, backgroundColor: COLORS.adminAccent }]} />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </>
+        )}
+
+        {monthlyTrend.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>Monthly Trend (Last 6 Months)</Text>
+            <View style={styles.card}>
+              {monthlyTrend.map((m) => (
+                <View key={m.month} style={styles.trendRow}>
+                  <Text style={styles.trendMonth}>{m.month}</Text>
+                  <Text style={styles.trendMeta}>{m.submitted} submitted • {m.resolved} resolved</Text>
+                </View>
+              ))}
             </View>
           </>
         )}
@@ -195,128 +182,43 @@ export default function ReportsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0b0f19' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0b0f19' },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { padding: 20, paddingBottom: 40 },
-  header: { marginBottom: 20 },
-  title: { fontSize: 24, fontWeight: '800', color: '#fff', letterSpacing: 0.3 },
-  subtitle: { fontSize: 13, color: '#9ca3af', marginTop: 4, lineHeight: 18 },
-
+  title: { fontSize: 22, fontWeight: '800', color: COLORS.textPrimary },
+  subtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 4, marginBottom: 18 },
   rateCard: {
-    backgroundColor: 'rgba(16,185,129,0.1)',
+    backgroundColor: COLORS.successSoft,
     borderWidth: 1,
-    borderColor: 'rgba(16,185,129,0.3)',
-    borderRadius: 16,
-    padding: 20,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  rateLabel: { fontSize: 13, fontWeight: '700', color: '#10b981', textTransform: 'uppercase', letterSpacing: 0.5 },
-  rateNumber: { fontSize: 36, fontWeight: '800', color: '#ffffff', marginVertical: 4 },
-  rateSub: { fontSize: 13, color: '#9ca3af' },
-  rateIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: 'rgba(16,185,129,0.15)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#ffffff', marginBottom: 12, marginTop: 8 },
-  statsContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 24 },
-  statBox: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 14,
-    padding: 16,
-    width: '48%',
-    alignItems: 'center',
-  },
-  statNumber: { fontSize: 26, fontWeight: '800', color: '#fff' },
-  statLabel: { color: '#9ca3af', marginTop: 4, fontSize: 12, fontWeight: '500' },
-
-  // Feedback Card
-  feedbackCard: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(16,185,129,0.35)',
     borderRadius: 16,
     padding: 18,
-    marginBottom: 24,
-  },
-  feedbackTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 20,
   },
-  avgRatingText: { fontSize: 32, fontWeight: '800', color: '#ffffff' },
-  starsRow: { flexDirection: 'row', gap: 3, marginTop: 4, marginBottom: 4 },
-  starsRowMini: { flexDirection: 'row', gap: 2 },
-  reviewCountText: { fontSize: 12, color: '#9ca3af' },
-  feedbackBadge: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(245,158,11,0.12)',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.25)',
-  },
-  feedbackBadgeText: { fontSize: 11, fontWeight: '700', color: '#f59e0b', marginTop: 2 },
-
-  reviewsList: {
-    marginTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
-    paddingTop: 12,
-  },
-  recentReviewsTitle: { fontSize: 12, fontWeight: '700', color: '#9ca3af', marginBottom: 8 },
-  reviewItem: {
-    backgroundColor: 'rgba(255,255,255,0.02)',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 8,
-  },
-  reviewItemHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  reviewerName: { fontSize: 12, fontWeight: '600', color: '#ffffff' },
-  reviewComment: { fontSize: 12, color: '#d1d5db', fontStyle: 'italic' },
-  noReviewComment: { fontSize: 11, color: '#6b7280' },
-
-  // Department Card
-  deptCard: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 16,
-    padding: 16,
-    gap: 14,
-  },
-  deptRow: {},
-  deptTextRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  deptName: { fontSize: 13, fontWeight: '600', color: '#ffffff' },
-  deptCount: { fontSize: 12, color: '#9ca3af', fontWeight: '500' },
-  progressTrack: {
-    height: 7,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  progressBar: {
-    height: '100%',
-    backgroundColor: '#6366f1',
-    borderRadius: 4,
-  },
+  rateLabel: { fontSize: 12, fontWeight: '700', color: COLORS.success, textTransform: 'uppercase' },
+  rateNumber: { fontSize: 34, fontWeight: '800', color: COLORS.textPrimary, marginVertical: 2 },
+  rateSub: { fontSize: 12, color: COLORS.textSecondary },
+  rateIconCircle: { width: 52, height: 52, borderRadius: 26, backgroundColor: 'rgba(16,185,129,0.2)', justifyContent: 'center', alignItems: 'center' },
+  sectionTitle: { fontSize: 13, fontWeight: '700', color: COLORS.textMuted, textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 10 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 20 },
+  statBox: { width: '48%', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, padding: 14, alignItems: 'center' },
+  statNum: { fontSize: 22, fontWeight: '800' },
+  statLbl: { fontSize: 11, color: COLORS.textSecondary, marginTop: 4 },
+  card: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 16, marginBottom: 20 },
+  avgText: { fontSize: 26, fontWeight: '800', color: COLORS.textPrimary },
+  metaText: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
+  fbRow: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.border },
+  fbHeader: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
+  fbComment: { fontSize: 12, color: COLORS.textSecondary, fontStyle: 'italic', marginTop: 3 },
+  barRow: { marginBottom: 12 },
+  barTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
+  barLabel: { fontSize: 13, color: COLORS.textPrimary, fontWeight: '600' },
+  barCount: { fontSize: 12, color: COLORS.textSecondary },
+  track: { height: 7, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 4, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 4 },
+  trendRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  trendMonth: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 13 },
+  trendMeta: { color: COLORS.textSecondary, fontSize: 12 },
 });

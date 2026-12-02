@@ -1,50 +1,107 @@
-# Welcome to your Expo app 👋
+# InstiSolve — Student Complaint Management System
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A full-stack, role-secured **Student Complaint Management System** built with **React Native (Expo SDK 54)**, **Node.js + Express**, and **MySQL**, designed for university campus operations and practical/viva demonstration.
 
-## Get started
+---
 
-1. Install dependencies
+## Key Features
 
-   ```bash
-   npm install
-   ```
+### Student Portal
+- **Full Registration & Verification:** Sign up with Name, Roll/Registration No., Email, Phone, Institute, Program, and Semester, plus 6-digit email OTP verification.
+- **Secure Auth & Recovery:** JWT access + refresh token rotation stored in `expo-secure-store`, Forgot/Reset Password via OTP, and Change Password.
+- **Submit & Track Complaints:** Create tickets (`CMP-YYYY-NNNN`) with Priority (`Low`, `Medium`, `High`, `Urgent`), Category, Target Department, Anonymous option, and Image/PDF attachments (up to 5 files, 5MB each).
+- **Full Lifecycle Control:** Search/filter/sort complaints, view real-time audit trail & staff responses, reply to updates, edit/withdraw while `Submitted`/`Pending`, reopen `Resolved`/`Closed` tickets, and submit 5-star post-resolution feedback.
+- **Notifications:** In-app notification center (read/unread) + local/Expo push alerts + email updates.
 
-2. Start the app
+### Admin & Department Head Portal
+- **Analytics Dashboard:** Live counts by status, resolution rate, average resolution time (hours), student satisfaction score, and department workload.
+- **Priority Queue (FIFO):** Automatic queue ordering (`Reopened`/`Submitted`/`Pending` prioritized by `Urgent > High > Medium > Low`, then oldest first) with search, filters, and pagination.
+- **Strict Workflow & Routing:** Enforced status transitions (`Submitted → Pending → In Progress → Forwarded to Department → Resolved → Closed / Rejected / Reopened`), resolution deadlines, required close/reject reasons, and internal staff notes.
+- **Department Forwarding:** Route complaints to departments (Academics, Examination, Accounts & Fee, Hostel, Library, Transport, IT & Network, Facilities, Administration) with automated email & in-app notifications.
+- **Security & Governance:** Role-Based Access Control (RBAC), Helmet, CORS whitelist, rate limiting, failed-login account lockout, Super-Admin invite codes, user block/unblock, and immutable `audit_logs`.
 
-   ```bash
-   npx expo start
-   ```
+---
 
-In the output, you'll find options to open the app in a
+## Tech Stack
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+| Layer | Technology |
+| :--- | :--- |
+| **Mobile App** | React Native, Expo SDK 54 (`expo-secure-store`, `expo-notifications`, `expo-image-picker`, `expo-document-picker`), React Navigation v7, Axios |
+| **Backend API** | Node.js (>= 18), Express 5, `express-validator`, `bcryptjs`, `jsonwebtoken`, `helmet`, `express-rate-limit`, `multer`, `nodemailer`, `winston`, `morgan` |
+| **Database** | MySQL 5.7+ / 8.0+ / MariaDB (`mysql2/promise` pool, InnoDB, `utf8mb4_unicode_ci`) |
+| **Testing** | Jest + Supertest, Postman Collection |
+| **Hosting** | GoDaddy cPanel (Setup Node.js App / Phusion Passenger + MySQL) & Expo Go |
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+---
 
-## Get a fresh project
+## System Architecture
 
-When you're ready, run:
-
-```bash
-npm run reset-project
+```mermaid
+flowchart LR
+    Mobile["Expo Mobile App (Student & Admin)"] -->|HTTPS + Bearer JWT| API["Express REST API (/api/v1)"]
+    API -->|Auth & RBAC| MW["Middleware (Helmet, RateLimit, Validator, Multer)"]
+    MW --> Controllers["Controllers & Services"]
+    Controllers -->|mysql2 Pool| DB[("MySQL Database (15 Tables)")]
+    Controllers -->|Nodemailer SMTP| Email["Email Server (OTP & Alerts)"]
+    Controllers -->|Expo Push API| Push["Expo Push Service"]
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+---
 
-## Learn more
+## Quick Setup
 
-To learn more about developing your project with Expo, look at the following resources:
+### 1. Database Setup
+1. Import [backend/database/schema.sql](file:///c:/Users/PCS/ComplaintApp/backend/database/schema.sql) and [backend/database/seed.sql](file:///c:/Users/PCS/ComplaintApp/backend/database/seed.sql) in **MySQL Workbench**, **OR** run from `backend/`:
+   ```bash
+   cp .env.example .env
+   # Edit .env with your MySQL credentials & JWT secrets
+   npm install
+   npm run db:migrate
+   npm run db:seed
+   ```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+### 2. Backend Setup
+```bash
+cd backend
+npm install
+npm start
+# API runs on http://localhost:5000/api/v1
+# Run automated tests:
+npm test
+```
 
-## Join the community
+### 3. Mobile App Setup (Expo Go)
+```bash
+cd frontend
+npm install
+npx expo install expo-secure-store expo-notifications expo-image-picker expo-document-picker expo-constants
+cp .env.example .env
+# Set EXPO_PUBLIC_API_URL=http://<YOUR_LAN_IP>:5000 in frontend/.env
+npx expo start -c
+```
 
-Join our community of developers creating universal apps.
+---
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Demo Credentials (from `seed.sql`)
+
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| **Super Admin** | `admin@instisolve.com` | `Admin@123` |
+| **Admin Coordinator** | `coordinator@instisolve.com` | `Admin@123` |
+| **Dept Head (Academics)** | `hod.academics@instisolve.com` | `Admin@123` |
+| **Dept Head (IT)** | `hod.it@instisolve.com` | `Admin@123` |
+| **Student 1** | `hassan@student.edu` | `Student@123` |
+| **Student 2** | `ayesha@student.edu` | `Student@123` |
+| **Student 3** | `bilal@student.edu` | `Student@123` |
+| **Student 4** | `zara@student.edu` | `Student@123` |
+| **Student 5** | `usman@student.edu` | `Student@123` |
+
+---
+
+## Project Documentation
+- [AUDIT_REPORT.md](file:///c:/Users/PCS/ComplaintApp/AUDIT_REPORT.md) — Phase 0 Full Security & Codebase Audit
+- [backend/database/ER_DIAGRAM.md](file:///c:/Users/PCS/ComplaintApp/backend/database/ER_DIAGRAM.md) — Mermaid ER Diagram & Table Relationships
+- [backend/database/MIGRATION_PLAN.md](file:///c:/Users/PCS/ComplaintApp/backend/database/MIGRATION_PLAN.md) — Non-Destructive Migration Guide
+- [DEPLOYMENT.md](file:///c:/Users/PCS/ComplaintApp/DEPLOYMENT.md) — GoDaddy cPanel, Remote MySQL & Expo Go Guide
+- [DEMO_SCRIPT.md](file:///c:/Users/PCS/ComplaintApp/DEMO_SCRIPT.md) — 10-Minute Presentation Script
+- [PRACTICAL_DOCS.md](file:///c:/Users/PCS/ComplaintApp/PRACTICAL_DOCS.md) — Use Cases, DFD, API Table, Test Cases & Viva Q&A

@@ -1,257 +1,246 @@
-import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect } from '@react-navigation/native';
-import axios from 'axios';
-import React, { useState } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    RefreshControl,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  View,
+  Text,
+  FlatList,
+  TextInput,
+  TouchableOpacity,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_URL } from '../config/api';
+import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
+import apiClient, { extractErrorMessage } from '../services/apiClient';
+import { StatusBadge, PriorityBadge } from '../components/Badges';
+import { LoadingState, EmptyState, ErrorBanner } from '../components/StateViews';
+import { COLORS, STATUS_CONFIG } from '../theme/theme';
 
-const STATUS_CONFIG = {
-  pending:     { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',   label: 'Pending' },
-  'in-progress': { color: '#3b82f6', bg: 'rgba(59,130,246,0.12)', label: 'In Progress' },
-  'in progress': { color: '#3b82f6', bg: 'rgba(59,130,246,0.12)', label: 'In Progress' },
-  resolved:    { color: '#10b981', bg: 'rgba(16,185,129,0.12)',   label: 'Resolved' },
-  rejected:    { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',    label: 'Rejected' },
-  closed:      { color: '#6b7280', bg: 'rgba(107,114,128,0.12)',  label: 'Closed' },
-};
-
-const PRIORITY_CONFIG = {
-  low:    { color: '#10b981' },
-  medium: { color: '#f59e0b' },
-  high:   { color: '#ef4444' },
-  urgent: { color: '#991b1b' },
-};
-
-const FILTER_TABS = ['all', 'pending', 'in-progress', 'resolved', 'rejected'];
-
-function ComplaintCard({ item, onView, onDelete }) {
-  const status = (item.status || 'pending').toLowerCase();
-  const priority = (item.priority || 'medium').toLowerCase();
-  const sc = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
-  const pc = PRIORITY_CONFIG[priority] || PRIORITY_CONFIG.medium;
-
-  return (
-    <View style={styles.card}>
-      {/* Color accent */}
-      <View style={[styles.cardAccent, { backgroundColor: sc.color }]} />
-
-      <View style={styles.cardBody}>
-        {/* Top row */}
-        <View style={styles.cardTopRow}>
-          <Text style={styles.cardTitle} numberOfLines={2}>{item.title || 'Untitled'}</Text>
-          <View style={styles.badgesCol}>
-            <View style={[styles.badge, { backgroundColor: sc.bg, borderColor: sc.color + '40' }]}>
-              <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label}</Text>
-            </View>
-            <View style={[styles.badge, { borderColor: pc.color + '40', backgroundColor: 'transparent', marginTop: 4 }]}>
-              <View style={[styles.priorityDot, { backgroundColor: pc.color }]} />
-              <Text style={[styles.badgeText, { color: pc.color }]}>{priority.toUpperCase()}</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Description */}
-        <Text style={styles.cardDesc} numberOfLines={2}>{item.description || ''}</Text>
-
-        {/* Meta */}
-        <View style={styles.metaRow}>
-          <Ionicons name="folder-outline" size={12} color="#4b5563" />
-          <Text style={styles.metaText}>{item.category || 'General'}</Text>
-          <View style={styles.metaDot} />
-          <Ionicons name="calendar-outline" size={12} color="#4b5563" />
-          <Text style={styles.metaText}>{item.date || ''}</Text>
-        </View>
-
-        {/* Actions */}
-        <View style={styles.cardActions}>
-          <TouchableOpacity style={styles.viewBtn} onPress={() => onView(item)} activeOpacity={0.8}>
-            <Ionicons name="eye-outline" size={14} color="#fff" />
-            <Text style={styles.viewBtnText}>View Details</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteBtn} onPress={() => onDelete(item.id)} activeOpacity={0.8}>
-            <Ionicons name="trash-outline" size={14} color="#ef4444" />
-          </TouchableOpacity>
-        </View>
-      </View>
-    </View>
-  );
-}
+const STATUS_TABS = ['All', 'Submitted', 'Pending', 'In Progress', 'Forwarded to Department', 'Resolved', 'Closed', 'Rejected', 'Reopened'];
 
 export default function MyComplaintsScreen({ navigation }) {
   const [complaints, setComplaints] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [page, setPage] = useState(1);
+  const [hasNext, setHasNext] = useState(false);
+  const [total, setTotal] = useState(0);
+
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('newest');
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filterStatus, setFilterStatus] = useState('all');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  useFocusEffect(
-    React.useCallback(() => {
-      loadComplaints();
-    }, [])
+  useEffect(() => {
+    apiClient.get('/categories').then((res) => setCategories(res.data?.categories || [])).catch(() => {});
+  }, []);
+
+  const fetchComplaints = useCallback(
+    async ({ pageNum = 1, append = false } = {}) => {
+      try {
+        setErrorMsg('');
+        const params = { page: pageNum, limit: 15, sort };
+        if (statusFilter !== 'All') params.status = statusFilter;
+        if (categoryFilter) params.categoryId = categoryFilter;
+        if (search.trim()) params.search = search.trim();
+
+        const res = await apiClient.get('/complaints/my-complaints', { params });
+        const rows = res.data?.complaints || [];
+        const meta = res.data?.meta || {};
+
+        setComplaints((prev) => (append ? [...prev, ...rows] : rows));
+        setPage(pageNum);
+        setHasNext(Boolean(meta.hasNext));
+        setTotal(meta.total ?? rows.length);
+      } catch (err) {
+        setErrorMsg(extractErrorMessage(err, 'Failed to load your complaints.'));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setLoadingMore(false);
+      }
+    },
+    [statusFilter, categoryFilter, search, sort]
   );
 
-  const loadComplaints = async () => {
-    try {
-      setLoading(true);
-      const studentId = await AsyncStorage.getItem('studentId');
-      const raw = await AsyncStorage.getItem('complaints');
-      let local = raw ? JSON.parse(raw) : [];
-      if (studentId) {
-        local = local.filter(c => !c.studentId || String(c.studentId) === String(studentId));
-      }
-      setComplaints(local);
+  useFocusEffect(
+    useCallback(() => {
+      fetchComplaints({ pageNum: 1, append: false });
+    }, [fetchComplaints])
+  );
 
-      const token = await AsyncStorage.getItem('token');
-      if (token) {
-        try {
-          const res = await axios.get(`${API_URL}/api/complaints/my-complaints`, {
-            headers: { Authorization: `Bearer ${token}` },
-            timeout: 5000,
-          });
-          const rawDate = (item) => item.DateSubmitted || item.CreatedAt || item.date;
-          const backend = (res.data?.complaints || []).map(bc => ({
-            id: (bc.id || bc.ComplaintID || bc._id || Date.now()).toString(),
-            title: bc.Title || bc.title || '',
-            description: bc.Description || bc.description || '',
-            category: bc.CategoryName || bc.category || 'General',
-            department: bc.DepartmentName || bc.department || 'Awaiting Assignment',
-            institute: bc.Institute || bc.institute || '',
-            status: (bc.Status || bc.status || 'pending').toLowerCase(),
-            priority: (bc.Priority || bc.priority || 'medium').toLowerCase(),
-            studentId: bc.StudentID || studentId,
-            date: rawDate(bc)
-              ? new Date(rawDate(bc)).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-              : new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
-          }));
-
-          const merged = [...local];
-          backend.forEach(bc => {
-            const idx = merged.findIndex(lc => lc.id.toString() === bc.id.toString() || (lc.title === bc.title && lc.description === bc.description));
-            if (idx !== -1) merged[idx] = { ...merged[idx], ...bc };
-            else merged.push(bc);
-          });
-
-          await AsyncStorage.setItem('complaints', JSON.stringify(merged));
-          setComplaints(merged);
-        } catch (_) {}
-      }
-    } catch (err) {
-      console.error('loadComplaints error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const onRefresh = async () => {
+  const onRefresh = () => {
     setRefreshing(true);
-    await loadComplaints();
-    setRefreshing(false);
+    fetchComplaints({ pageNum: 1, append: false });
   };
 
-  const handleDelete = async (id) => {
-  Alert.alert('Delete Complaint', 'Are you sure?', [
-    { text: 'Cancel', style: 'cancel' },
-    {
-      text: 'Delete',
-      style: 'destructive',
-      onPress: async () => {
-        try {
-          const token = await AsyncStorage.getItem('token');
-          await axios.delete(`${API_URL}/api/complaints/${id}`, {
-            headers: { Authorization: `Bearer ${token}` },
-            timeout: 6000,
-          });
-          
-          const updated = complaints.filter(c => c.id.toString() !== id.toString());
-          setComplaints(updated);
-          await AsyncStorage.setItem('complaints', JSON.stringify(updated));
-        } catch (error) {
-          Alert.alert('Error', 'Failed to delete complaint');
-        }
+  const onLoadMore = () => {
+    if (!hasNext || loadingMore) return;
+    setLoadingMore(true);
+    fetchComplaints({ pageNum: page + 1, append: true });
+  };
+
+  const handleWithdraw = (item) => {
+    Alert.alert('Withdraw Complaint', `Withdraw ${item.ticketNumber}? This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Withdraw',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await apiClient.delete(`/complaints/${item.id}`);
+            setComplaints((prev) => prev.filter((c) => c.id !== item.id));
+            setTotal((t) => Math.max(0, t - 1));
+          } catch (err) {
+            Alert.alert('Cannot Withdraw', extractErrorMessage(err));
+          }
+        },
       },
-    },
-  ]);
-};
+    ]);
+  };
 
-  const filtered = filterStatus === 'all'
-    ? complaints
-    : complaints.filter(c => {
-        const s = (c.status || '').toLowerCase();
-        return s === filterStatus || (filterStatus === 'in-progress' && s === 'in progress');
-      });
-
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#6366f1" />
-          <Text style={styles.loadingText}>Loading complaints...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const cycleSort = () => {
+    const order = ['newest', 'oldest', 'priority'];
+    const next = order[(order.indexOf(sort) + 1) % order.length];
+    setSort(next);
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Complaints</Text>
-        <Text style={styles.headerCount}>{filtered.length} case{filtered.length !== 1 ? 's' : ''}</Text>
+        <View>
+          <Text style={styles.headerTitle}>My Complaints</Text>
+          <Text style={styles.headerCount}>{total} ticket{total !== 1 ? 's' : ''}</Text>
+        </View>
+        <TouchableOpacity style={styles.sortBtn} onPress={cycleSort}>
+          <Ionicons name="swap-vertical-outline" size={15} color={COLORS.primary} />
+          <Text style={styles.sortText}>{sort.toUpperCase()}</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Filter tabs */}
-      <View style={styles.filterScroll}>
-        {FILTER_TABS.map(tab => {
-          const sc = tab === 'all' ? null : STATUS_CONFIG[tab];
-          const isActive = filterStatus === tab;
+      <View style={styles.searchRow}>
+        <Ionicons name="search-outline" size={17} color={COLORS.textMuted} style={{ marginRight: 8 }} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search ticket # or title..."
+          placeholderTextColor={COLORS.placeholder}
+          value={search}
+          onChangeText={setSearch}
+          returnKeyType="search"
+          onSubmitEditing={() => fetchComplaints({ pageNum: 1, append: false })}
+        />
+        {!!search && (
+          <TouchableOpacity onPress={() => setSearch('')}>
+            <Ionicons name="close-circle" size={17} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
+        {STATUS_TABS.map((tab) => {
+          const active = statusFilter === tab;
+          const color = tab === 'All' ? COLORS.primary : STATUS_CONFIG[tab]?.color || COLORS.primary;
           return (
             <TouchableOpacity
               key={tab}
-              style={[
-                styles.filterTab,
-                isActive && { backgroundColor: sc?.color || '#6366f1', borderColor: sc?.color || '#6366f1' },
-              ]}
-              onPress={() => setFilterStatus(tab)}
+              style={[styles.chip, active && { backgroundColor: color, borderColor: color }]}
+              onPress={() => setStatusFilter(tab)}
             >
-              <Text style={[styles.filterTabText, isActive && styles.filterTabTextActive]}>
-                {tab === 'all' ? 'All' : tab.replace('-', ' ').replace(/\b\w/g, l => l.toUpperCase())}
-              </Text>
+              <Text style={[styles.chipText, active && { color: '#fff' }]}>{tab}</Text>
             </TouchableOpacity>
           );
         })}
+      </ScrollView>
+
+      {categories.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
+          <TouchableOpacity
+            style={[styles.catChip, !categoryFilter && styles.catChipActive]}
+            onPress={() => setCategoryFilter('')}
+          >
+            <Text style={[styles.catText, !categoryFilter && { color: COLORS.primary }]}>All Categories</Text>
+          </TouchableOpacity>
+          {categories.map((cat) => {
+            const active = String(categoryFilter) === String(cat.id);
+            return (
+              <TouchableOpacity
+                key={cat.id}
+                style={[styles.catChip, active && styles.catChipActive]}
+                onPress={() => setCategoryFilter(String(cat.id))}
+              >
+                <Text style={[styles.catText, active && { color: COLORS.primary }]}>{cat.name}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      <View style={{ paddingHorizontal: 16 }}>
+        <ErrorBanner message={errorMsg} onRetry={() => fetchComplaints({ pageNum: 1, append: false })} />
       </View>
 
-      {filtered.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="folder-open-outline" size={60} color="#1f2937" />
-          <Text style={styles.emptyTitle}>No complaints found</Text>
-          <Text style={styles.emptySubtitle}>
-            {complaints.length === 0 ? "You haven't submitted any complaints yet." : 'No complaints match this filter.'}
-          </Text>
-        </View>
+      {loading ? (
+        <LoadingState message="Loading complaints..." />
+      ) : complaints.length === 0 ? (
+        <EmptyState
+          title="No complaints found"
+          subtitle="Try clearing your filters or submit a new complaint."
+          actionLabel="New Complaint"
+          onAction={() => navigation.navigate('Submit')}
+        />
       ) : (
         <FlatList
-          data={filtered}
-          keyExtractor={item => item.id.toString()}
-          renderItem={({ item }) => (
-            <ComplaintCard
-              item={item}
-              onView={(c) => navigation.navigate('ComplaintDetail', { complaint: c })}
-              onDelete={handleDelete}
-            />
-          )}
+          data={complaints}
+          keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          onEndReached={onLoadMore}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={COLORS.primary} style={{ marginVertical: 14 }} /> : null}
+          renderItem={({ item }) => {
+            const canWithdraw = ['Submitted', 'Pending'].includes(item.status);
+            return (
+              <View style={styles.card}>
+                <View style={styles.cardTop}>
+                  <Text style={styles.ticket}>{item.ticketNumber}</Text>
+                  <View style={styles.badgesRow}>
+                    <StatusBadge status={item.status} compact />
+                    <PriorityBadge priority={item.priority} />
+                  </View>
+                </View>
+
+                <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+                <Text style={styles.cardDesc} numberOfLines={2}>{item.description}</Text>
+
+                <View style={styles.metaRow}>
+                  <Text style={styles.metaText}>{item.categoryName} • {item.departmentName || 'Unassigned'}</Text>
+                  <Text style={styles.metaText}>{new Date(item.submittedAt).toLocaleDateString()}</Text>
+                </View>
+
+                <View style={styles.cardActions}>
+                  <TouchableOpacity
+                    style={styles.viewBtn}
+                    onPress={() => navigation.navigate('ComplaintDetail', { complaintId: item.id, complaint: item })}
+                  >
+                    <Ionicons name="eye-outline" size={14} color="#fff" />
+                    <Text style={styles.viewBtnText}>View & Track</Text>
+                  </TouchableOpacity>
+                  {canWithdraw && (
+                    <TouchableOpacity style={styles.deleteBtn} onPress={() => handleWithdraw(item)}>
+                      <Ionicons name="trash-outline" size={15} color={COLORS.danger} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            );
+          }}
         />
       )}
     </SafeAreaView>
@@ -259,195 +248,95 @@ export default function MyComplaintsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: '#0b0f19',
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    color: '#9ca3af',
-    fontSize: 14,
-    marginTop: 12,
-    fontWeight: '500',
-  },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 12,
+    paddingTop: 16,
+    paddingBottom: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#ffffff',
-  },
-  headerCount: {
-    fontSize: 13,
-    color: '#6b7280',
-    fontWeight: '600',
-  },
-  filterScroll: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    flexWrap: 'wrap',
-  },
-  filterTab: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  filterTabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#6b7280',
-  },
-  filterTabTextActive: {
-    color: '#ffffff',
-  },
-  list: {
-    paddingHorizontal: 16,
-    paddingBottom: 20,
-  },
-  card: {
-    backgroundColor: '#131929',
-    borderRadius: 16,
-    marginBottom: 12,
-    flexDirection: 'row',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  cardAccent: {
-    width: 4,
-  },
-  cardBody: {
-    flex: 1,
-    padding: 14,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  cardTitle: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#f9fafb',
-    marginRight: 10,
-    lineHeight: 20,
-  },
-  badgesCol: {
-    alignItems: 'flex-end',
-  },
-  badge: {
+  headerTitle: { fontSize: 22, fontWeight: '800', color: COLORS.textPrimary },
+  headerCount: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
+  sortBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    gap: 5,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  sortText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-  },
-  priorityDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 4,
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-  cardDesc: {
-    fontSize: 13,
-    color: '#6b7280',
-    lineHeight: 18,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    marginHorizontal: 16,
     marginBottom: 10,
+    paddingHorizontal: 12,
+    height: 44,
   },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  searchInput: { flex: 1, color: COLORS.textPrimary, fontSize: 13 },
+  chipScroll: { maxHeight: 38, marginBottom: 8 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  chipText: { fontSize: 12, fontWeight: '600', color: COLORS.textSecondary },
+  catChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  catChipActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
+  catText: { fontSize: 11, color: COLORS.textMuted, fontWeight: '600' },
+  list: { paddingHorizontal: 16, paddingBottom: 24 },
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  metaText: {
-    fontSize: 12,
-    color: '#4b5563',
-    marginLeft: 4,
-    fontWeight: '500',
-  },
-  metaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: '#374151',
-    marginHorizontal: 6,
-  },
-  cardActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  ticket: { fontSize: 12, fontWeight: '800', color: COLORS.primary },
+  badgesRow: { flexDirection: 'row', gap: 6 },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 4 },
+  cardDesc: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 18, marginBottom: 10 },
+  metaRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  metaText: { fontSize: 11, color: COLORS.textMuted },
+  cardActions: { flexDirection: 'row', gap: 8 },
   viewBtn: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#6366f1',
+    backgroundColor: COLORS.primary,
     paddingVertical: 9,
     borderRadius: 9,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 8,
+    gap: 6,
   },
-  viewBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-    marginLeft: 5,
-  },
+  viewBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   deleteBtn: {
     width: 38,
     height: 38,
     borderRadius: 9,
-    backgroundColor: 'rgba(239,68,68,0.1)',
+    backgroundColor: COLORS.dangerSoft,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.2)',
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#374151',
-    marginTop: 16,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: '#374151',
-    marginTop: 8,
-    textAlign: 'center',
-    lineHeight: 20,
+    borderColor: 'rgba(239,68,68,0.25)',
   },
 });

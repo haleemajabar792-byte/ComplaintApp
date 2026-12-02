@@ -1,321 +1,152 @@
+/**
+ * Auth & Profile Routes (/api/v1/auth)
+ */
 const express = require('express');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const pool = require('../config/db');
-const Student = require('../models/Student');
-require('dotenv').config();
+const { body } = require('express-validator');
+const authController = require('../controllers/authController');
+const { authenticate } = require('../middleware/auth');
+const { authLimiter } = require('../middleware/rateLimiter');
+const validate = require('../middleware/validate');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'default_secret_change_this';
 
-function signStudentToken(student) {
-  return jwt.sign(
-    {
-      userId: student.StudentID,
-      email: student.Email,
-      role: 'student',
-      userType: 'student',
-    },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
-}
+router.post(
+  '/register',
+  authLimiter,
+  [
+    body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Full name must be 2–100 characters.'),
+    body('rollNumber')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ min: 3, max: 50 })
+      .withMessage('Roll / Registration number must be 3–50 characters.'),
+    body('email').trim().isEmail().withMessage('Please enter a valid email address.').normalizeEmail(),
+    body('phone').trim().isLength({ min: 7, max: 20 }).withMessage('Please enter a valid phone number.'),
+    body('institute').trim().notEmpty().withMessage('Institute / campus is required.'),
+    body('program').optional({ checkFalsy: true }).trim().isLength({ max: 100 }),
+    body('semester').optional({ checkFalsy: true }).trim().isLength({ max: 30 }),
+    body('password').isLength({ min: 6, max: 100 }).withMessage('Password must be at least 6 characters.'),
+    body('confirmPassword')
+      .optional()
+      .custom((val, { req }) => val === req.body.password)
+      .withMessage('Passwords do not match.'),
+  ],
+  validate,
+  authController.registerStudent
+);
 
-function studentPasswordHash(student) {
-  return student?.Password || student?.password || student?.password_hash || '';
-}
+router.post(
+  '/register-invite',
+  authLimiter,
+  [
+    body('inviteCode').trim().notEmpty().withMessage('Invite code is required.'),
+    body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Full name is required.'),
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('password').isLength({ min: 8, max: 100 }).withMessage('Admin password must be at least 8 characters.'),
+  ],
+  validate,
+  authController.registerWithInvite
+);
 
-function formatStudentResponse(student) {
-  return {
-    id: student.StudentID,
-    studentId: student.StudentID,
-    name: student.Name,
-    email: student.Email,
-    phone: student.ContactNo,
-    institute: student.RegistrationNo,
-    role: 'student',
-  };
-}
+router.post(
+  '/login',
+  authLimiter,
+  [
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('password').notEmpty().withMessage('Password is required.'),
+  ],
+  validate,
+  authController.loginStudent
+);
 
-async function findLegacyUser(email) {
-  const [users] = await pool.query(
-    'SELECT id, name, email, password_hash, phone, institute, role FROM users WHERE LOWER(TRIM(email)) = ?',
-    [email]
-  );
-  return users[0] || null;
-}
+router.post(
+  '/refresh',
+  [body('refreshToken').notEmpty().withMessage('Refresh token is required.')],
+  validate,
+  authController.refreshToken
+);
 
-async function ensureStudentFromLegacyUser(user, normalizedEmail) {
-  let student = await Student.findByEmail(normalizedEmail);
-  if (student) return student;
+router.post('/logout', authController.logout);
 
-  try {
-    await Student.create(
-      user.name,
-      normalizedEmail,
-      user.password_hash,
-      user.phone || '',
-      user.institute || ''
-    );
-  } catch (error) {
-    if (error.message !== 'Email already registered') throw error;
-  }
+router.post(
+  '/verify-email',
+  authLimiter,
+  [
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('otp').trim().isLength({ min: 6, max: 6 }).withMessage('Enter the 6-digit verification code.'),
+  ],
+  validate,
+  authController.verifyEmail
+);
 
-  return Student.findByEmail(normalizedEmail);
-}
+router.post(
+  '/resend-verification',
+  authLimiter,
+  [body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail()],
+  validate,
+  authController.resendVerification
+);
 
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
-  try {
-    const { name, email, password, phone, institute } = req.body;
+router.post(
+  '/forgot-password',
+  authLimiter,
+  [body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail()],
+  validate,
+  authController.forgotPassword
+);
 
-    if (!name || !email || !password || !phone || !institute) {
-      return res.status(400).json({
-        success: false,
-        message: 'All fields are required',
-      });
-    }
+router.post(
+  '/reset-password',
+  authLimiter,
+  [
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('otp').trim().isLength({ min: 6, max: 6 }).withMessage('Enter the 6-digit reset code.'),
+    body('newPassword').isLength({ min: 6, max: 100 }).withMessage('New password must be at least 6 characters.'),
+    body('confirmPassword')
+      .optional()
+      .custom((val, { req }) => val === req.body.newPassword)
+      .withMessage('Passwords do not match.'),
+  ],
+  validate,
+  authController.resetPassword
+);
 
-    if (password.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: 'Password must be at least 6 characters long',
-      });
-    }
+router.post(
+  '/change-password',
+  authenticate,
+  [
+    body('currentPassword').notEmpty().withMessage('Current password is required.'),
+    body('newPassword').isLength({ min: 6, max: 100 }).withMessage('New password must be at least 6 characters.'),
+    body('confirmPassword')
+      .optional()
+      .custom((val, { req }) => val === req.body.newPassword)
+      .withMessage('Passwords do not match.'),
+  ],
+  validate,
+  authController.changePassword
+);
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please enter a valid email address',
-      });
-    }
+router.get('/profile', authenticate, authController.getProfile);
 
-    const normalizedEmail = email.toLowerCase().trim();
-
-    const existing = await Student.findByEmail(normalizedEmail);
-    if (existing) {
-      return res.status(409).json({
-        success: false,
-        message: 'Email already registered. Please login or use a different email.',
-      });
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    const student = await Student.create(
-      name.trim(),
-      normalizedEmail,
-      hashedPassword,
-      phone.trim(),
-      institute.trim()
-    );
-
-    // Keep users table in sync when present (legacy)
-    try {
-      await pool.query(
-        `INSERT INTO users (name, email, password_hash, phone, institute, role, created_at)
-         VALUES (?, ?, ?, ?, ?, 'student', NOW())
-         ON DUPLICATE KEY UPDATE
-           name = VALUES(name),
-           password_hash = VALUES(password_hash),
-           phone = VALUES(phone),
-           institute = VALUES(institute),
-           role = 'student'`,
-        [name.trim(), normalizedEmail, hashedPassword, phone.trim(), institute.trim()]
-      );
-    } catch {
-      // users table optional
-    }
-
-    const token = signStudentToken({
-      StudentID: student.studentId,
-      Email: normalizedEmail,
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Student registered successfully!',
-      token,
-      student: {
-        id: student.studentId,
-        studentId: student.studentId,
-        name: student.name,
-        email: student.email,
-        phone: phone.trim(),
-        institute,
-        role: 'student',
-      },
-    });
-  } catch (error) {
-    if (error.message === 'Email already registered') {
-      return res.status(409).json({ success: false, message: error.message });
-    }
-    console.error('Registration error:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Registration failed. Please try again.',
-      error: error.message,
-    });
-  }
-});
-
-// POST /api/auth/login
-router.post('/login', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email and password are required',
-      });
-    }
-
-    const normalizedEmail = email.toLowerCase().trim();
-    const emailVariants = [normalizedEmail];
-    if (normalizedEmail.endsWith('@iout.edu')) {
-      emailVariants.push(normalizedEmail.replace('@iout.edu', '@iot.edu'));
-    } else if (normalizedEmail.endsWith('@iot.edu')) {
-      emailVariants.push(normalizedEmail.replace('@iot.edu', '@iout.edu'));
-    }
-
-    let legacyUser = null;
-    for (const variant of emailVariants) {
-      legacyUser = await findLegacyUser(variant);
-      if (legacyUser) break;
-    }
-
-    if (legacyUser?.role === 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Use the admin login screen for administrator accounts.',
-      });
-    }
-
-    let student = null;
-    for (const variant of emailVariants) {
-      student = await Student.findByEmail(variant);
-      if (student) break;
-    }
-    let passwordValid = false;
-
-    if (student) {
-      const hash = studentPasswordHash(student);
-      if (hash) {
-        passwordValid = await bcrypt.compare(password, hash);
-      }
-    }
-
-    // Fallback: password may match legacy users table (e.g. after multiple sign-up attempts)
-    if (!passwordValid && legacyUser?.password_hash) {
-      const legacyValid = await bcrypt.compare(password, legacyUser.password_hash);
-      if (legacyValid) {
-        student = await ensureStudentFromLegacyUser(legacyUser, normalizedEmail);
-        passwordValid = !!student;
-        // Keep student password in sync with legacy login
-        if (student && legacyValid) {
-          await pool.query(
-            'UPDATE student SET Password = ? WHERE StudentID = ?',
-            [legacyUser.password_hash, student.StudentID]
-          );
-        }
-      }
-    }
-
-    if (!student || !passwordValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password. If you already registered, use the same password or sign up with a new email.',
-      });
-    }
-
-    const token = signStudentToken(student);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Login successful',
-      token,
-      student: formatStudentResponse(student),
-    });
-  } catch (error) {
-    console.error('Login error:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Login failed. Please try again.',
-      error: error.message,
-    });
-  }
-});
-
-// GET /api/auth/profile
-router.get('/profile', require('../middleware/auth').verifyToken, async (req, res) => {
-  try {
-    const student = await Student.findById(req.userId);
-    if (!student) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: 'Profile retrieved successfully',
-      student: {
-        id: student.StudentID,
-        name: student.Name,
-        email: student.Email,
-        phone: student.ContactNo,
-        institute: student.RegistrationNo,
-        role: 'student',
-        created_at: student.CreatedAt,
-      },
-    });
-  } catch (error) {
-    console.error('Profile error:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to retrieve profile',
-      error: error.message,
-    });
-  }
-});
-
-// PUT /api/auth/profile
-router.put('/profile', require('../middleware/auth').verifyToken, async (req, res) => {
-  try {
-    const { name, phone } = req.body;
-    await Student.update(req.userId, { name, phone });
-    const student = await Student.findById(req.userId);
-    if (!student) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: 'Profile updated successfully',
-      student: {
-        id: student.StudentID,
-        name: student.Name,
-        email: student.Email,
-        phone: student.ContactNo,
-        institute: student.RegistrationNo,
-        role: 'student',
-      },
-    });
-  } catch (error) {
-    console.error('Update profile error:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to update profile',
-      error: error.message,
-    });
-  }
-});
+router.put(
+  '/profile',
+  authenticate,
+  [
+    body('name').optional().trim().isLength({ min: 2, max: 100 }).withMessage('Name must be 2–100 characters.'),
+    body('phone').optional().trim().isLength({ min: 7, max: 20 }).withMessage('Enter a valid phone number.'),
+    body('program').optional().trim().isLength({ max: 100 }),
+    body('semester').optional().trim().isLength({ max: 30 }),
+    body('notifyPush').optional().isBoolean(),
+    body('notifyEmail').optional().isBoolean(),
+  ],
+  validate,
+  authController.updateProfile
+);
 
 router.get('/test', (req, res) => {
   res.status(200).json({
     success: true,
-    message: 'Auth routes are working! ✓',
+    message: 'Auth routes are operational',
     timestamp: new Date().toISOString(),
   });
 });

@@ -1,33 +1,41 @@
+/**
+ * MySQL Connection Pool Configuration (mysql2/promise)
+ * Compatible with GoDaddy cPanel MySQL, Local MySQL Workbench, and Aiven SSL MySQL.
+ */
 const mysql = require('mysql2/promise');
-const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-require('dotenv').config(); // also check current working directory
+const config = require('./env');
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'mysql-1e808172-haleemajabar792-8c47.e.aivencloud.com',
-  port: process.env.DB_PORT ? parseInt(process.env.DB_PORT) : 19036,
-  user: process.env.DB_USER || 'avnadmin',
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || 'defaultdb',
-  ssl: process.env.DB_SSL === 'false' ? undefined : { rejectUnauthorized: false },
+  host: config.db.host,
+  port: config.db.port,
+  user: config.db.user,
+  password: config.db.password,
+  database: config.db.database,
+  ssl: config.db.ssl ? { rejectUnauthorized: false } : undefined,
   waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
+  connectionLimit: config.db.connectionLimit,
+  queueLimit: 0,
+  timezone: '+00:00',
+  charset: 'utf8mb4',
 });
 
-pool.getConnection().then(async (connection) => {
-  console.log('✅ MySQL Database Connected Successfully!');
-  console.log(`📊 Database: ${process.env.DB_NAME}`);
+/**
+ * Verifies database reachability without altering schema at runtime.
+ * @returns {Promise<boolean>}
+ */
+async function checkConnection() {
+  const conn = await pool.getConnection();
   try {
-    await connection.query('ALTER TABLE student DROP INDEX RegistrationNo');
-    console.log('📋 Student institute field: multiple students per institute enabled');
-  } catch {
-    // unique index already removed
+    await conn.ping();
+    return true;
+  } finally {
+    conn.release();
   }
-  connection.release();
-}).catch(error => {
-  console.error('❌ Database Connection Failed!');
-  console.error('Error:', error.message);
-});
+}
 
 module.exports = pool;
+module.exports.pool = pool;
+module.exports.checkConnection = checkConnection;
+
+module.exports.pool = pool;
+module.exports.checkConnection = checkConnection;

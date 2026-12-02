@@ -1,161 +1,138 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { getSession, clearSession } from './utils/auth';
+import { useAuth } from './context/AuthContext';
+import { COLORS } from './theme/theme';
 
-import WelcomeScreen         from './screens/WelcomeScreen';
-import LoginScreen           from './screens/LoginScreen';
-import RegisterScreen        from './screens/RegisterScreen';
-import HomeScreen            from './screens/HomeScreen';
+import WelcomeScreen from './screens/WelcomeScreen';
+import LoginScreen from './screens/LoginScreen';
+import RegisterScreen from './screens/RegisterScreen';
+import VerifyEmailScreen from './screens/VerifyEmailScreen';
+import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
+import HomeScreen from './screens/HomeScreen';
 import SubmitComplaintScreen from './screens/SubmitComplaintScreen';
-import MyComplaintsScreen    from './screens/MyComplaintsScreen';
+import MyComplaintsScreen from './screens/MyComplaintsScreen';
 import ComplaintDetailScreen from './screens/ComplaintDetailScreen';
-import ProfileScreen         from './screens/ProfileScreen';
-import AdminLoginScreen      from './screens/admin/AdminLoginScreen';
-import AdminTabNavigator     from './screens/admin/AdminTabNavigator';
+import NotificationsScreen from './screens/NotificationsScreen';
+import ProfileScreen from './screens/ProfileScreen';
+import AdminLoginScreen from './screens/admin/AdminLoginScreen';
+import AdminInviteRegisterScreen from './screens/admin/AdminInviteRegisterScreen';
+import AdminTabNavigator from './screens/admin/AdminTabNavigator';
 
 const Stack = createNativeStackNavigator();
-const Tab   = createBottomTabNavigator();
+const Tab = createBottomTabNavigator();
 
-function isValidJwt(token) {
-  return typeof token === 'string' && token.split('.').length === 3;
-}
-
-function StudentTabs({ onLogout }) {
+function StudentTabs() {
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor:   '#6366f1',
-        tabBarInactiveTintColor: '#9ca3af',
+        tabBarActiveTintColor: COLORS.primary,
+        tabBarInactiveTintColor: COLORS.textSecondary,
         tabBarStyle: {
           backgroundColor: '#0f1623',
-          borderTopWidth:  1,
-          borderTopColor:  'rgba(255,255,255,0.1)',
-          height:          100,
-          paddingBottom:   10,
-          paddingTop:      8,
+          borderTopWidth: 1,
+          borderTopColor: COLORS.border,
+          height: 66,
+          paddingBottom: 8,
+          paddingTop: 6,
         },
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
-      <Tab.Screen name="Home" component={HomeScreen}
-        options={{ title: 'Dashboard', tabBarIcon: ({ color, size }) => <Ionicons name="grid-outline" size={size} color={color} /> }}
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{
+          title: 'Dashboard',
+          tabBarIcon: ({ color, size }) => <Ionicons name="grid-outline" size={size} color={color} />,
+        }}
       />
-      <Tab.Screen name="Submit" component={SubmitComplaintScreen}
-        options={{ title: 'New Complaint', tabBarIcon: ({ color, size }) => <Ionicons name="add-circle-outline" size={size} color={color} /> }}
+      <Tab.Screen
+        name="Submit"
+        component={SubmitComplaintScreen}
+        options={{
+          title: 'New Ticket',
+          tabBarIcon: ({ color, size }) => <Ionicons name="add-circle-outline" size={size} color={color} />,
+        }}
       />
-      <Tab.Screen name="MyComplaints" component={MyComplaintsScreen}
-        options={{ title: 'My Complaints', tabBarIcon: ({ color, size }) => <Ionicons name="document-text-outline" size={size} color={color} /> }}
+      <Tab.Screen
+        name="MyComplaints"
+        component={MyComplaintsScreen}
+        options={{
+          title: 'My Tickets',
+          tabBarIcon: ({ color, size }) => <Ionicons name="document-text-outline" size={size} color={color} />,
+        }}
       />
-      <Tab.Screen name="Profile"
-        options={{ title: 'Profile', tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} /> }}
-      >
-        {props => <ProfileScreen {...props} onLogout={onLogout} />}
-      </Tab.Screen>
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
+        }}
+      />
     </Tab.Navigator>
   );
 }
 
-function AuthStack({ onLoginSuccess }) {
+function AuthStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Welcome" component={WelcomeScreen} />
-      <Stack.Screen name="Login">
-        {props => <LoginScreen {...props} onLoginSuccess={onLoginSuccess} />}
-      </Stack.Screen>
-      <Stack.Screen name="Register">
-        {props => <RegisterScreen {...props} onRegisterSuccess={onLoginSuccess} />}
-      </Stack.Screen>
-      <Stack.Screen name="AdminLogin">
-        {props => <AdminLoginScreen {...props} onLoginSuccess={onLoginSuccess} />}
-      </Stack.Screen>
+      <Stack.Screen name="Login" component={LoginScreen} />
+      <Stack.Screen name="Register" component={RegisterScreen} />
+      <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
+      <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+      <Stack.Screen name="AdminLogin" component={AdminLoginScreen} />
+      <Stack.Screen name="AdminInviteRegister" component={AdminInviteRegisterScreen} />
     </Stack.Navigator>
   );
 }
 
-function AppStack({ onLogout }) {
+function StudentStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="StudentTabs">
-        {props => <StudentTabs {...props} onLogout={onLogout} />}
-      </Stack.Screen>
+      <Stack.Screen name="StudentTabs" component={StudentTabs} />
       <Stack.Screen name="ComplaintDetail" component={ComplaintDetailScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
+      <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
     </Stack.Navigator>
   );
 }
 
 export default function Navigation() {
-  const [authState, setAuthState] = useState({
-    checked:  false,
-    loggedIn: false,
-    role:     'student',
-  });
+  const { user, isAuthenticated, isBootstrapping } = useAuth();
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const session = await getSession();
-        if (session.token && !isValidJwt(session.token)) {
-          await clearSession();
-          setAuthState({ checked: true, loggedIn: false, role: 'student' });
-          return;
-        }
-        setAuthState({
-          checked:  true,
-          loggedIn: !!session.token,
-          role:     session.role || 'student',
-        });
-      } catch {
-        setAuthState({ checked: true, loggedIn: false, role: 'student' });
-      }
-    })();
-  }, []);
-
-  const handleLoginSuccess = useCallback(async (role = 'student') => {
-    const session = await getSession();
-    setAuthState({
-      checked: true,
-      loggedIn: true,
-      role: role || session.role || 'student',
-    });
-  }, []);
-
-  const handleLogout = useCallback(async () => {
-    await clearSession();
-    setAuthState({ checked: true, loggedIn: false, role: 'student' });
-  }, []);
-
-  if (!authState.checked) {
+  if (isBootstrapping) {
     return (
       <View style={styles.splash}>
-        <ActivityIndicator size="large" color="#6366f1" />
+        <ActivityIndicator size="large" color={COLORS.primary} />
         <Text style={styles.splashText}>InstiSolve</Text>
       </View>
     );
   }
 
+  const isStaff = isAuthenticated && ['admin', 'super_admin', 'department_head'].includes(user?.role);
+
   return (
     <NavigationContainer>
-      {!authState.loggedIn ? (
-        <AuthStack onLoginSuccess={handleLoginSuccess} />
-      ) : authState.role === 'admin' ? (
-        <AdminTabNavigator onLogout={handleLogout} />
-      ) : (
-        <AppStack onLogout={handleLogout} />
-      )}
+      {!isAuthenticated ? <AuthStack /> : isStaff ? <AdminTabNavigator /> : <StudentStack />}
     </NavigationContainer>
   );
 }
 
 const styles = StyleSheet.create({
   splash: {
-    flex: 1, backgroundColor: '#0b0f19',
-    justifyContent: 'center', alignItems: 'center', gap: 16,
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 14,
   },
-  splashText: { color: '#6366f1', fontSize: 22, fontWeight: '800', letterSpacing: 1 },
+  splashText: { color: COLORS.primary, fontSize: 22, fontWeight: '800', letterSpacing: 1 },
 });

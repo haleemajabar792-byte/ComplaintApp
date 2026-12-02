@@ -1,50 +1,41 @@
-import { Ionicons } from '@expo/vector-icons';
-import { Picker } from '@react-native-picker/picker';
-import axios from 'axios';
 import React, { useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_URL } from '../config/api';
-import { saveSession } from '../utils/auth';
+import { Ionicons } from '@expo/vector-icons';
+import { Picker } from '@react-native-picker/picker';
+import apiClient, { extractErrorMessage } from '../services/apiClient';
+import { ErrorBanner } from '../components/StateViews';
+import { COLORS, INSTITUTES } from '../theme/theme';
 
-const INSTITUTES = [
-  'Institute of Technology (IoT)',
-  'Business School (IBS)',
-  'Medical College (IMC)',
-  'Science Academy (ISA)',
-  'Arts & Design Center (IADC)',
-];
-
-function InputField({ icon, label, value, onChangeText, placeholder, keyboardType, secureTextEntry, editable }) {
+function InputField({ icon, label, value, onChangeText, placeholder, keyboardType, secureTextEntry, autoCapitalize = 'none', editable = true }) {
   const [focused, setFocused] = useState(false);
   return (
-    <View style={{ marginBottom: 14 }}>
+    <View style={{ marginBottom: 13 }}>
       <Text style={styles.label}>{label}</Text>
       <View style={[styles.inputRow, focused && styles.inputRowFocused]}>
-        <Ionicons name={icon} size={18} color={focused ? '#6366f1' : '#4b5563'} style={styles.inputIcon} />
+        <Ionicons name={icon} size={18} color={focused ? COLORS.primary : COLORS.textMuted} style={styles.inputIcon} />
         <TextInput
           style={styles.input}
           placeholder={placeholder}
-          placeholderTextColor="#374151"
+          placeholderTextColor={COLORS.placeholder}
           value={value}
           onChangeText={onChangeText}
           keyboardType={keyboardType || 'default'}
           secureTextEntry={secureTextEntry}
-          autoCapitalize="none"
+          autoCapitalize={autoCapitalize}
           autoCorrect={false}
-          editable={editable !== false}
+          editable={editable}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
@@ -53,193 +44,126 @@ function InputField({ icon, label, value, onChangeText, placeholder, keyboardTyp
   );
 }
 
-export default function RegisterScreen({ navigation, onRegisterSuccess }) {
+export default function RegisterScreen({ navigation }) {
   const [name, setName] = useState('');
+  const [rollNumber, setRollNumber] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [institute, setInstitute] = useState('');
+  const [program, setProgram] = useState('');
+  const [semester, setSemester] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const handleRegister = async () => {
-    // Validation
-    if (!name.trim() || !email.trim() || !password || !phone.trim() || !institute) {
-      Alert.alert('Missing Fields', 'Please fill in all fields.');
+    if (!name.trim() || !rollNumber.trim() || !email.trim() || !phone.trim() || !institute || !program.trim() || !semester.trim() || !password) {
+      setErrorMsg('Please fill in all required registration fields.');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      setErrorMsg('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Password and Confirm Password do not match.');
       return;
     }
 
     setLoading(true);
-
-    const userData = {
-      name: name.trim(),
-      email: email.toLowerCase().trim(),
-      password,
-      phone: phone.trim(),
-      institute,
-    };
-
+    setErrorMsg('');
     try {
-      // Try backend first
-      const response = await axios.post(`${API_URL}/api/auth/register`, userData, {
-        timeout: 5000,
+      const cleanedEmail = email.toLowerCase().trim();
+      const res = await apiClient.post('/auth/register', {
+        name: name.trim(),
+        rollNumber: rollNumber.trim(),
+        email: cleanedEmail,
+        phone: phone.trim(),
+        institute,
+        program: program.trim(),
+        semester: semester.trim(),
+        password,
+        confirmPassword,
       });
 
-      console.log('Register response:', response.data);
-
-      if (response.data.success || response.status === 201) {
-        const data = response.data;
-        const student = data.student || {};
-
-        if (data.token) {
-          await saveSession(
-            data.token,
-            student.id || student.studentId || '',
-            student.name || name.trim(),
-            student.email || userData.email,
-            student.institute || institute,
-            'student',
-            student.phone || phone.trim()
-          );
-          setLoading(false);
-          onRegisterSuccess && onRegisterSuccess('student');
-          return;
-        }
-
-        Alert.alert(
-          '✅ Account Created!',
-          'You can now sign in with your credentials.',
-          [{ text: 'Go to Login', onPress: () => navigation.navigate('Login') }]
-        );
-        setLoading(false);
-        return;
-      }
+      navigation.navigate('VerifyEmail', {
+        email: cleanedEmail,
+        devOtp: res.data?.devOtp || null,
+        fromRegister: true,
+      });
     } catch (error) {
-      console.error('Backend registration error:', error.message);
-      
-      let errorMsg = 'Registration failed. Please try again.';
-      
-      if (error.response?.status === 409) {
-        Alert.alert(
-          'Email Already Registered',
-          'This email is already in use. Sign in with the password you used when you created the account.',
-          [
-            { text: 'Go to Login', onPress: () => navigation.navigate('Login') },
-            { text: 'OK', style: 'cancel' },
-          ]
-        );
-        setLoading(false);
-        return;
-      } else if (error.response?.data?.message) {
-        errorMsg = error.response.data.message;
-      } else if (error.message === 'Network Error' || error.code === 'ECONNREFUSED' || error.code === 'ERR_NETWORK') {
-        errorMsg = `Cannot reach server at ${API_URL}. Start backend (npm start), connect phone to same hotspot/Wi‑Fi, update frontend/config/api.js with laptop IP from ipconfig, then npx expo start -c`;
-      }
-
-      Alert.alert('Registration Failed', errorMsg);
+      setErrorMsg(extractErrorMessage(error, 'Registration failed. Please try again.'));
+    } finally {
       setLoading(false);
-      return;
     }
   };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Back button → navigate to Login, not goBack() */}
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <TouchableOpacity style={styles.backBtn} onPress={() => navigation.navigate('Login')}>
-            <Ionicons name="arrow-back" size={22} color="#9ca3af" />
+            <Ionicons name="arrow-back" size={22} color={COLORS.textSecondary} />
           </TouchableOpacity>
 
           <View style={styles.headerArea}>
             <View style={styles.iconCircle}>
-              <Ionicons name="person-add-outline" size={28} color="#6366f1" />
+              <Ionicons name="person-add-outline" size={28} color={COLORS.primary} />
             </View>
-            <Text style={styles.title}>Create Account</Text>
-            <Text style={styles.subtitle}>Join InstiSolve student portal</Text>
+            <Text style={styles.title}>Student Registration</Text>
+            <Text style={styles.subtitle}>Create your verified university account</Text>
           </View>
 
-          <View style={styles.form}>
-            <InputField 
-              icon="person-outline" 
-              label="Full Name" 
-              value={name} 
-              onChangeText={setName} 
-              placeholder="John Doe" 
-            />
-            <InputField 
-              icon="mail-outline" 
-              label="Email Address" 
-              value={email} 
-              onChangeText={setEmail} 
-              placeholder="yourname@institute.edu" 
-              keyboardType="email-address" 
-            />
-            <InputField 
-              icon="lock-closed-outline" 
-              label="Password (min 6 chars)" 
-              value={password} 
-              onChangeText={setPassword} 
-              placeholder="Create a strong password" 
-              secureTextEntry 
-            />
-            <InputField 
-              icon="call-outline" 
-              label="Phone Number" 
-              value={phone} 
-              onChangeText={setPhone} 
-              placeholder="03001234567" 
-              keyboardType="phone-pad" 
-            />
+          <ErrorBanner message={errorMsg} />
 
-            <Text style={styles.label}>Select Institute</Text>
-            <View style={styles.pickerWrapper}>
-              <Ionicons name="business-outline" size={18} color="#4b5563" style={styles.inputIcon} />
-              <Picker
-                selectedValue={institute}
-                onValueChange={setInstitute}
-                style={styles.picker}
-                dropdownIconColor="#9ca3af"
-                enabled={!loading}
-              >
-                <Picker.Item label="Choose your institute..." value="" />
-                {INSTITUTES.map((inst, i) => (
-                  <Picker.Item key={i} label={inst} value={inst} />
-                ))}
-              </Picker>
-            </View>
+          <InputField icon="person-outline" label="Full Name *" value={name} onChangeText={setName} placeholder="Hassan Ali" autoCapitalize="words" editable={!loading} />
+          <InputField icon="id-card-outline" label="Roll / Registration No. *" value={rollNumber} onChangeText={setRollNumber} placeholder="2024-SE-001" autoCapitalize="characters" editable={!loading} />
+          <InputField icon="mail-outline" label="University Email *" value={email} onChangeText={setEmail} placeholder="hassan@student.edu" keyboardType="email-address" editable={!loading} />
+          <InputField icon="call-outline" label="Phone Number *" value={phone} onChangeText={setPhone} placeholder="03001234567" keyboardType="phone-pad" editable={!loading} />
 
-            <TouchableOpacity
-              style={[styles.btn, loading && styles.btnDisabled]}
-              onPress={handleRegister}
-              disabled={loading}
+          <Text style={styles.label}>Department / Institute *</Text>
+          <View style={styles.pickerWrapper}>
+            <Ionicons name="business-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
+            <Picker
+              selectedValue={institute}
+              onValueChange={setInstitute}
+              style={styles.picker}
+              dropdownIconColor={COLORS.textSecondary}
+              enabled={!loading}
             >
-              {loading ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.btnText}>Create Account</Text>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.loginLink}
-              onPress={() => navigation.navigate('Login')}
-            >
-              <Text style={styles.loginText}>Already have an account? </Text>
-              <Text style={styles.loginTextBold}>Sign In</Text>
-            </TouchableOpacity>
+              <Picker.Item label="Choose your institute..." value="" color={COLORS.textMuted} />
+              {INSTITUTES.map((inst) => (
+                <Picker.Item key={inst} label={inst} value={inst} color="#111827" />
+              ))}
+            </Picker>
           </View>
+
+          <View style={styles.row2}>
+            <View style={{ flex: 1.3, marginRight: 8 }}>
+              <InputField icon="school-outline" label="Program *" value={program} onChangeText={setProgram} placeholder="BS Software Eng." autoCapitalize="words" editable={!loading} />
+            </View>
+            <View style={{ flex: 0.9 }}>
+              <InputField icon="calendar-outline" label="Semester *" value={semester} onChangeText={setSemester} placeholder="5th" autoCapitalize="words" editable={!loading} />
+            </View>
+          </View>
+
+          <InputField icon="lock-closed-outline" label="Password (min 6 chars) *" value={password} onChangeText={setPassword} placeholder="Create password" secureTextEntry editable={!loading} />
+          <InputField icon="checkmark-circle-outline" label="Confirm Password *" value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Re-enter password" secureTextEntry editable={!loading} />
+
+          <TouchableOpacity
+            style={[styles.btn, loading && styles.btnDisabled]}
+            onPress={handleRegister}
+            disabled={loading}
+          >
+            {loading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.btnText}>Create Account</Text>}
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.loginLink} onPress={() => navigation.navigate('Login')}>
+            <Text style={styles.loginText}>Already have an account? </Text>
+            <Text style={styles.loginTextBold}>Sign In</Text>
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -247,51 +171,70 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0b0f19' },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { flexGrow: 1, paddingHorizontal: 24, paddingBottom: 40 },
   backBtn: {
-    width: 40, height: 40, borderRadius: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: 'rgba(255,255,255,0.05)',
-    justifyContent: 'center', alignItems: 'center',
-    marginTop: 12, marginBottom: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 12,
   },
-  headerArea: { alignItems: 'center', marginBottom: 28 },
+  headerArea: { alignItems: 'center', marginBottom: 22 },
   iconCircle: {
-    width: 64, height: 64, borderRadius: 32,
-    backgroundColor: 'rgba(99,102,241,0.12)',
-    borderWidth: 1, borderColor: 'rgba(99,102,241,0.25)',
-    justifyContent: 'center', alignItems: 'center',
-    marginBottom: 16,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.3)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
   },
-  title: { fontSize: 26, fontWeight: '800', color: '#ffffff' },
-  subtitle: { fontSize: 13, color: '#9ca3af', marginTop: 5, fontWeight: '500' },
-  form: {},
-  label: { fontSize: 13, fontWeight: '600', color: '#9ca3af', marginBottom: 7 },
+  title: { fontSize: 24, fontWeight: '800', color: COLORS.textPrimary },
+  subtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 4 },
+  label: { fontSize: 12, fontWeight: '600', color: COLORS.textSecondary, marginBottom: 6 },
   inputRow: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 12, paddingHorizontal: 14, height: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 48,
   },
-  inputRowFocused: { borderColor: '#6366f1', backgroundColor: 'rgba(99,102,241,0.06)' },
+  inputRowFocused: { borderColor: COLORS.primary, backgroundColor: 'rgba(99,102,241,0.06)' },
   inputIcon: { marginRight: 10 },
-  input: { flex: 1, color: '#ffffff', fontSize: 14 },
+  input: { flex: 1, color: COLORS.textPrimary, fontSize: 14 },
   pickerWrapper: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 12, paddingLeft: 14, marginBottom: 20,
-    overflow: 'hidden', height: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingLeft: 14,
+    marginBottom: 14,
+    height: 50,
   },
-  picker: { flex: 1, color: '#ffffff' },
+  picker: { flex: 1, color: COLORS.textPrimary },
+  row2: { flexDirection: 'row' },
   btn: {
-    backgroundColor: '#6366f1', height: 52, borderRadius: 12,
-    justifyContent: 'center', alignItems: 'center',
-    marginBottom: 20,
+    backgroundColor: COLORS.primary,
+    height: 52,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 8,
+    marginBottom: 18,
   },
   btnDisabled: { opacity: 0.6 },
-  btnText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
+  btnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   loginLink: { flexDirection: 'row', justifyContent: 'center' },
-  loginText: { color: '#9ca3af', fontSize: 14, fontWeight: '500' },
-  loginTextBold: { color: '#6366f1', fontSize: 14, fontWeight: '700' },
+  loginText: { color: COLORS.textSecondary, fontSize: 14 },
+  loginTextBold: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
 });

@@ -1,105 +1,83 @@
+/**
+ * Feedback Model (`feedback` table)
+ */
 const pool = require('../config/db');
 
 class Feedback {
-  // Submit new feedback or update existing feedback for a complaint
-  static async create(complaintId, studentId, rating, comments) {
-    try {
-      const [existing] = await pool.query(
-        'SELECT FeedbackID FROM feedback WHERE ComplaintID = ? AND StudentID = ?',
-        [complaintId, studentId]
+  static async upsert({ complaintId, studentId, rating, comments }) {
+    const [existing] = await pool.query(
+      'SELECT id FROM feedback WHERE complaint_id = ? AND student_id = ? LIMIT 1',
+      [complaintId, studentId]
+    );
+
+    if (existing.length > 0) {
+      await pool.query(
+        'UPDATE feedback SET rating = ?, comments = ? WHERE id = ?',
+        [rating, comments || null, existing[0].id]
       );
-
-      if (existing.length > 0) {
-        await pool.query(
-          'UPDATE feedback SET Rating = ?, Comments = ?, FeedbackDate = CURRENT_TIMESTAMP WHERE FeedbackID = ?',
-          [rating, comments, existing[0].FeedbackID]
-        );
-        return {
-          feedbackId: existing[0].FeedbackID,
-          complaintId,
-          studentId,
-          rating,
-          comments,
-          updated: true,
-        };
-      }
-
-      const [result] = await pool.query(
-        'INSERT INTO feedback (ComplaintID, StudentID, Rating, Comments) VALUES (?, ?, ?, ?)',
-        [complaintId, studentId, rating, comments]
-      );
-
-      return {
-        feedbackId: result.insertId,
-        complaintId,
-        studentId,
-        rating,
-        comments,
-      };
-    } catch (error) {
-      throw new Error('Failed to submit feedback: ' + error.message);
+      return this.findByComplaintId(complaintId);
     }
+
+    await pool.query(
+      'INSERT INTO feedback (complaint_id, student_id, rating, comments) VALUES (?, ?, ?, ?)',
+      [complaintId, studentId, rating, comments || null]
+    );
+    return this.findByComplaintId(complaintId);
   }
 
-  // Get feedback for a specific complaint
   static async findByComplaintId(complaintId) {
-    try {
-      const [rows] = await pool.query(
-        `SELECT f.*, s.Name as StudentName 
-         FROM feedback f 
-         LEFT JOIN student s ON f.StudentID = s.StudentID 
-         WHERE f.ComplaintID = ? 
-         ORDER BY f.FeedbackDate DESC`,
-        [complaintId]
-      );
-      return rows[0] || null;
-    } catch (error) {
-      throw new Error('Failed to get feedback: ' + error.message);
-    }
+    const [rows] = await pool.query(
+      `SELECT f.id, f.complaint_id, f.student_id, f.rating, f.comments, f.created_at, f.updated_at,
+              u.name AS student_name
+       FROM feedback f
+       LEFT JOIN users u ON f.student_id = u.id
+       WHERE f.complaint_id = ?
+       ORDER BY f.created_at DESC
+       LIMIT 1`,
+      [complaintId]
+    );
+    return rows[0] || null;
   }
 
-  // Get all feedback (for admin monitoring)
-  static async getAll() {
-    try {
-      const [rows] = await pool.query(
-        `SELECT f.*, c.Title as ComplaintTitle, c.Status as ComplaintStatus, s.Name as StudentName, s.Email as StudentEmail 
-         FROM feedback f 
-         LEFT JOIN complaint c ON f.ComplaintID = c.ComplaintID 
-         LEFT JOIN student s ON f.StudentID = s.StudentID 
-         ORDER BY f.FeedbackDate DESC`
-      );
-      return rows;
-    } catch (error) {
-      throw new Error('Failed to get feedback list: ' + error.message);
-    }
+  static async listPaginated({ page = 1, limit = 20 }) {
+    const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM feedback');
+    const offset = (page - 1) * limit;
+    const [rows] = await pool.query(
+      `SELECT f.id, f.complaint_id, f.student_id, f.rating, f.comments, f.created_at,
+              c.ticket_number, c.title AS complaint_title, c.status AS complaint_status,
+              u.name AS student_name, u.email AS student_email
+       FROM feedback f
+       INNER JOIN complaints c ON f.complaint_id = c.id
+       INNER JOIN users u ON f.student_id = u.id
+       ORDER BY f.created_at DESC
+       LIMIT ? OFFSET ?`,
+      [limit, offset]
+    );
+    return { rows, total };
   }
 
-  // Get aggregated stats for reports & dashboard
   static async getStats() {
-    try {
-      const [rows] = await pool.query(
-        `SELECT 
-           COUNT(*) as totalFeedback,
-           COALESCE(ROUND(AVG(Rating), 1), 0) as averageRating,
-           COALESCE(SUM(CASE WHEN Rating = 5 THEN 1 ELSE 0 END), 0) as fiveStar,
-           COALESCE(SUM(CASE WHEN Rating = 4 THEN 1 ELSE 0 END), 0) as fourStar,
-           COALESCE(SUM(CASE WHEN Rating = 3 THEN 1 ELSE 0 END), 0) as threeStar,
-           COALESCE(SUM(CASE WHEN Rating = 2 THEN 1 ELSE 0 END), 0) as twoStar,
-           COALESCE(SUM(CASE WHEN Rating = 1 THEN 1 ELSE 0 END), 0) as oneStar
-         FROM feedback`
-      );
-      return rows[0] || {
-        totalFeedback: 0,
-        averageRating: 0,
-        fiveStar: 0,
-        fourStar: 0,
-        threeStar: 0,
-        twoStar: 0,
-        oneStar: 0,
-      };
-    } catch (error) {
-      throw new Error('Failed to get feedback stats: ' + error.message);
-    }
+    const [rows] = await pool.query(
+      `SELECT
+         COUNT(*) AS totalFeedback,
+         COALESCE(ROUND(AVG(rating), 1), 0) AS averageRating,
+         COALESCE(SUM(rating = 5), 0) AS fiveStar,
+         COALESCE(SUM(rating = 4), 0) AS fourStar,
+         COALESCE(SUM(rating = 3), 0) AS threeStar,
+         COALESCE(SUM(rating = 2), 0) AS twoStar,
+         COALESCE(SUM(rating = 1), 0) AS oneStar
+       FROM feedback`
+    );
+    const r = rows[0] || {};
+    return {
+      totalFeedback: Number(r.totalFeedback || 0),
+      averageRating: Number(r.averageRating || 0),
+      fiveStar: Number(r.fiveStar || 0),
+      fourStar: Number(r.fourStar || 0),
+      threeStar: Number(r.threeStar || 0),
+      twoStar: Number(r.twoStar || 0),
+      oneStar: Number(r.oneStar || 0),
+    };
   }
 }
 

@@ -5,7 +5,6 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   ScrollView,
@@ -14,243 +13,126 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import axios from 'axios';
-import { API_URL } from '../../config/api';
-import { saveSession } from '../../utils/auth';
+import { useAuth } from '../../context/AuthContext';
+import { extractErrorMessage } from '../../services/apiClient';
+import { ErrorBanner } from '../../components/StateViews';
+import { COLORS } from '../../theme/theme';
 
-export default function AdminLoginScreen({ navigation, onLoginSuccess }) {
-  const [email,          setEmail]          = useState('');
-  const [password,       setPassword]       = useState('');
-  const [showPassword,   setShowPassword]   = useState(false);
-  const [loading,        setLoading]        = useState(false);
-  const [focusedField,   setFocusedField]   = useState(null);
-  const [errorMsg,       setErrorMsg]       = useState('');
+export default function AdminLoginScreen({ navigation }) {
+  const { loginAdmin } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [focusedField, setFocusedField] = useState(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // ── Helpers ────────────────────────────────────────────────────
-  const clearError = () => errorMsg && setErrorMsg('');
-
-  const showError = (msg) => {
-    setErrorMsg(msg);
-    setLoading(false);
-  };
-
-  // ── Login handler ──────────────────────────────────────────────
   const handleLogin = async () => {
     const cleanEmail = email.toLowerCase().trim();
-
     if (!cleanEmail || !password) {
-      return showError('Please enter your admin email and password.');
+      setErrorMsg('Please enter your admin email and password.');
+      return;
     }
 
     setLoading(true);
     setErrorMsg('');
-
     try {
-      const res = await axios.post(
-        `${API_URL}/api/admin/login`,
-        { email: cleanEmail, password },
-        { timeout: 8000 }
-      );
-
-      if (res.data.success && res.data.token) {
-        const admin = res.data.admin || {};
-        await saveSession(
-          res.data.token,
-          admin.id || 'admin',
-          admin.name || '',
-          admin.email || cleanEmail,
-          admin.institute || 'All Institutes',
-          'admin'
-        );
-        setLoading(false);
-        onLoginSuccess && onLoginSuccess('admin');
-        return;
-      }
-
-      showError(res.data.message || 'Invalid admin credentials.');
+      await loginAdmin(cleanEmail, password);
     } catch (err) {
-      if (err.code === 'ECONNREFUSED' || err.message === 'Network Error') {
-        showError(`Cannot reach ${API_URL}. Start backend, same hotspot/Wi‑Fi, update frontend/config/api.js (ipconfig).`);
-      } else if (err.response?.status === 401) {
-        showError(err.response.data?.message || 'Invalid admin credentials.');
-      } else {
-        showError(err.response?.data?.message || 'Admin login failed. Please try again.');
-      }
+      setErrorMsg(extractErrorMessage(err, 'Admin login failed. Check your credentials.'));
+    } finally {
+      setLoading(false);
     }
   };
 
-  // ── UI ─────────────────────────────────────────────────────────
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
-
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Back to student login */}
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => navigation.goBack()}
-            disabled={loading}
-          >
-            <Ionicons name="arrow-back" size={22} color="#9ca3af" />
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()} disabled={loading}>
+            <Ionicons name="arrow-back" size={22} color={COLORS.textSecondary} />
           </TouchableOpacity>
 
-          {/* ── Header ── */}
           <View style={styles.headerArea}>
-            {/* Admin badge pill */}
             <View style={styles.adminBadge}>
-              <Ionicons name="shield-checkmark-outline" size={13} color="#f59e0b" />
-              <Text style={styles.adminBadgeText}>Admin Access</Text>
+              <Ionicons name="shield-checkmark-outline" size={13} color={COLORS.adminAccent} />
+              <Text style={styles.adminBadgeText}>Admin & HOD Access</Text>
             </View>
-
             <View style={styles.iconCircle}>
-              <Ionicons name="shield-outline" size={30} color="#f59e0b" />
+              <Ionicons name="shield-outline" size={30} color={COLORS.adminAccent} />
             </View>
-
             <Text style={styles.title}>Admin Portal</Text>
-            <Text style={styles.subtitle}>
-              Restricted to authorised administrators only
-            </Text>
+            <Text style={styles.subtitle}>Restricted to authorized administrators & department heads</Text>
           </View>
 
-          {/* ── Form ── */}
-          <View style={styles.form}>
+          <ErrorBanner message={errorMsg} />
 
-            {/* Inline error banner */}
-            {!!errorMsg && (
-              <View style={styles.errorBanner}>
-                <Ionicons name="alert-circle-outline" size={16} color="#f87171" />
-                <Text style={styles.errorBannerText}>{errorMsg}</Text>
-              </View>
+          <Text style={styles.label}>Staff Email</Text>
+          <View style={[styles.inputRow, focusedField === 'email' && styles.inputRowFocused]}>
+            <Ionicons name="mail-outline" size={19} color={focusedField === 'email' ? COLORS.adminAccent : COLORS.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="admin@instisolve.com"
+              placeholderTextColor={COLORS.placeholder}
+              value={email}
+              onChangeText={(v) => { setEmail(v); setErrorMsg(''); }}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!loading}
+              onFocus={() => setFocusedField('email')}
+              onBlur={() => setFocusedField(null)}
+            />
+          </View>
+
+          <Text style={styles.label}>Password</Text>
+          <View style={[styles.inputRow, focusedField === 'password' && styles.inputRowFocused]}>
+            <Ionicons name="lock-closed-outline" size={19} color={focusedField === 'password' ? COLORS.adminAccent : COLORS.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Enter password"
+              placeholderTextColor={COLORS.placeholder}
+              value={password}
+              onChangeText={(v) => { setPassword(v); setErrorMsg(''); }}
+              secureTextEntry={!showPassword}
+              editable={!loading}
+              onFocus={() => setFocusedField('password')}
+              onBlur={() => setFocusedField(null)}
+            />
+            <TouchableOpacity onPress={() => setShowPassword((v) => !v)} style={styles.eyeBtn}>
+              <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={19} color={COLORS.textMuted} />
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled]} onPress={handleLogin} disabled={loading} activeOpacity={0.82}>
+            {loading ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <>
+                <Ionicons name="shield-checkmark-outline" size={17} color="#fff" style={{ marginRight: 8 }} />
+                <Text style={styles.btnText}>Sign In to Admin Portal</Text>
+              </>
             )}
+          </TouchableOpacity>
 
-            {/* Email */}
-            <Text style={styles.label}>Admin Email</Text>
-            <View style={[
-              styles.inputRow,
-              focusedField === 'email' && styles.inputRowFocused,
-            ]}>
-              <Ionicons
-                name="mail-outline"
-                size={19}
-                color={focusedField === 'email' ? '#f59e0b' : '#4b5563'}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="admin@instisolve.com"
-                placeholderTextColor="#374151"
-                value={email}
-                onChangeText={v => { setEmail(v); clearError(); }}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!loading}
-                onFocus={() => setFocusedField('email')}
-                onBlur={() => setFocusedField(null)}
-              />
-            </View>
+          <TouchableOpacity style={styles.inviteLink} onPress={() => navigation.navigate('AdminInviteRegister')}>
+            <Text style={styles.inviteLinkText}>Have a Super-Admin Invite Code? Activate Staff Account</Text>
+          </TouchableOpacity>
 
-            {/* Password */}
-            <Text style={styles.label}>Password</Text>
-            <View style={[
-              styles.inputRow,
-              focusedField === 'password' && styles.inputRowFocused,
-            ]}>
-              <Ionicons
-                name="lock-closed-outline"
-                size={19}
-                color={focusedField === 'password' ? '#f59e0b' : '#4b5563'}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Enter admin password"
-                placeholderTextColor="#374151"
-                value={password}
-                onChangeText={v => { setPassword(v); clearError(); }}
-                secureTextEntry={!showPassword}
-                editable={!loading}
-                onFocus={() => setFocusedField('password')}
-                onBlur={() => setFocusedField(null)}
-              />
-              <TouchableOpacity
-                onPress={() => setShowPassword(v => !v)}
-                style={styles.eyeBtn}
-              >
-                <Ionicons
-                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                  size={19}
-                  color="#4b5563"
-                />
-              </TouchableOpacity>
-            </View>
-
-            {/* Sign In button */}
-            <TouchableOpacity
-              style={[styles.btn, loading && styles.btnDisabled]}
-              onPress={handleLogin}
-              disabled={loading}
-              activeOpacity={0.82}
-            >
-              {loading ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <>
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={17}
-                    color="#fff"
-                    style={{ marginRight: 8 }}
-                  />
-                  <Text style={styles.btnText}>Sign In as Admin</Text>
-                </>
-              )}
-            </TouchableOpacity>
-
-            {/* Divider */}
-            <View style={styles.dividerRow}>
-              <View style={styles.divider} />
-              <Text style={styles.dividerText}>not an admin?</Text>
-              <View style={styles.divider} />
-            </View>
-
-            {/* Back to student login link */}
-            <TouchableOpacity
-              style={styles.studentLink}
-              onPress={() => navigation.navigate('Login')}
-              disabled={loading}
-            >
-              <Ionicons name="school-outline" size={15} color="#6366f1" style={{ marginRight: 6 }} />
-              <Text style={styles.studentLinkText}>Go to Student Login</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity style={styles.studentLink} onPress={() => navigation.navigate('Login')} disabled={loading}>
+            <Ionicons name="school-outline" size={15} color={COLORS.primary} style={{ marginRight: 6 }} />
+            <Text style={styles.studentLinkText}>Go to Student Login</Text>
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-// ─── Styles ──────────────────────────────────────────────────────
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: '#0b0f19',
-  },
-  scroll: {
-    flexGrow: 1,
-    paddingHorizontal: 24,
-    paddingBottom: 36,
-  },
-
-  // Back button — identical to LoginScreen
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  scroll: { flexGrow: 1, paddingHorizontal: 24, paddingBottom: 36 },
   backBtn: {
     width: 40,
     height: 40,
@@ -259,179 +141,63 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 12,
-    marginBottom: 8,
   },
-
-  // Header
-  headerArea: {
-    alignItems: 'center',
-    marginBottom: 36,
-  },
+  headerArea: { alignItems: 'center', marginTop: 12, marginBottom: 28 },
   adminBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(245,158,11,0.10)',
+    backgroundColor: COLORS.adminSoft,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.25)',
+    borderColor: 'rgba(245,158,11,0.3)',
     borderRadius: 99,
     paddingHorizontal: 12,
     paddingVertical: 4,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  adminBadgeText: {
-    color: '#f59e0b',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  // Amber icon circle (vs indigo for student login)
+  adminBadgeText: { color: COLORS.adminAccent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   iconCircle: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(245,158,11,0.10)',
+    backgroundColor: COLORS.adminSoft,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.25)',
+    borderColor: 'rgba(245,158,11,0.3)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 16,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: 0.2,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: '#9ca3af',
-    marginTop: 6,
-    fontWeight: '500',
-    textAlign: 'center',
-    paddingHorizontal: 20,
-  },
-
-  // Form
-  form: {},
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#9ca3af',
-    marginBottom: 8,
-    marginTop: 4,
-  },
-
-  // Input row — same structure as LoginScreen, amber focus colour
+  title: { fontSize: 26, fontWeight: '800', color: COLORS.textPrimary },
+  subtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 6, textAlign: 'center' },
+  label: { fontSize: 13, fontWeight: '600', color: COLORS.textSecondary, marginBottom: 7 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: COLORS.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     height: 52,
     marginBottom: 16,
   },
-  inputRowFocused: {
-    borderColor: '#f59e0b',
-    backgroundColor: 'rgba(245,158,11,0.06)',
-  },
+  inputRowFocused: { borderColor: COLORS.adminAccent, backgroundColor: 'rgba(245,158,11,0.06)' },
   inputIcon: { marginRight: 10 },
-  input: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 14,
-  },
+  input: { flex: 1, color: COLORS.textPrimary, fontSize: 14 },
   eyeBtn: { paddingLeft: 8 },
-
-  // Inline error banner
-  errorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(248,113,113,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(248,113,113,0.20)',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-  errorBannerText: {
-    color: '#f87171',
-    fontSize: 13,
-    fontWeight: '500',
-    flex: 1,
-  },
-
-  // Sign In button — amber instead of indigo
   btn: {
     flexDirection: 'row',
-    backgroundColor: '#f59e0b',
+    backgroundColor: COLORS.adminAccent,
     height: 52,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#f59e0b',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.30,
-    shadowRadius: 10,
-    elevation: 4,
-    marginTop: 4,
+    marginTop: 6,
   },
   btnDisabled: { opacity: 0.6 },
-  btnText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-
-  // Dev hint box
-  hintBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-    marginBottom: 40,
-    justifyContent: 'center',
-  },
-  hintText: {
-    color: '#374151',
-    fontSize: 11,
-    fontWeight: '500',
-  },
-
-  // Divider
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 24,
-  },
-  divider: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-  },
-  dividerText: {
-    color: '#4b5563',
-    marginHorizontal: 12,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-
-  // Student login link
-  studentLink: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  studentLinkText: {
-    color: '#6366f1',
-    fontSize: 14,
-    fontWeight: '700',
-  },
+  btnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  inviteLink: { alignItems: 'center', marginTop: 18 },
+  inviteLinkText: { color: COLORS.adminAccent, fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  studentLink: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 22 },
+  studentLinkText: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
 });

@@ -1,144 +1,101 @@
+/**
+ * Complaint Routes (/api/v1/complaints)
+ */
 const express = require('express');
-const Complaint = require('../models/Complaint');
-const Category = require('../models/Category');
-const Department = require('../models/Department');
-const { verifyToken } = require('../middleware/auth');
+const { body, param } = require('express-validator');
+const complaintController = require('../controllers/complaintController');
+const metaController = require('../controllers/metaController');
+const { authenticate, authorizeRoles } = require('../middleware/auth');
+const { upload } = require('../middleware/upload');
+const validate = require('../middleware/validate');
+const { COMPLAINT_PRIORITIES } = require('../utils/statusMachine');
 
 const router = express.Router();
 
-// Submit complaint
-router.post('/', verifyToken, async (req, res) => {
-  try {
-    const { title, description, categoryId, departmentId } = req.body;
-    const studentId = req.userId;
+// Static routes MUST be registered before /:id
+router.get('/categories', metaController.getCategories);
+router.get('/departments', metaController.getDepartments);
 
-    if (!title || !description || !categoryId) {
-      return res.status(400).json({ message: 'Title, description, and category are required' });
-    }
+router.get(
+  '/my-complaints',
+  authenticate,
+  authorizeRoles('student'),
+  complaintController.listMine
+);
 
-    if (title.length < 5) {
-      return res.status(400).json({ message: 'Title must be at least 5 characters' });
-    }
+router.post(
+  '/',
+  authenticate,
+  authorizeRoles('student'),
+  upload.array('attachments', 5),
+  [
+    body('title').trim().isLength({ min: 5, max: 200 }).withMessage('Title must be 5–200 characters.'),
+    body('description').trim().isLength({ min: 10, max: 5000 }).withMessage('Description must be at least 10 characters.'),
+    body('categoryId').isInt({ min: 1 }).withMessage('Valid category is required.'),
+    body('departmentId').optional({ checkFalsy: true }).isInt({ min: 1 }).withMessage('Invalid department ID.'),
+    body('priority')
+      .optional({ checkFalsy: true })
+      .isIn(COMPLAINT_PRIORITIES)
+      .withMessage(`Priority must be one of: ${COMPLAINT_PRIORITIES.join(', ')}`),
+  ],
+  validate,
+  complaintController.create
+);
 
-    if (description.length < 10) {
-      return res.status(400).json({ message: 'Description must be at least 10 characters' });
-    }
+router.get(
+  '/:id',
+  authenticate,
+  [param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.')],
+  validate,
+  complaintController.getById
+);
 
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res.status(404).json({ message: 'Category not found' });
-    }
+router.put(
+  '/:id',
+  authenticate,
+  authorizeRoles('student'),
+  [
+    param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+    body('title').optional().trim().isLength({ min: 5, max: 200 }).withMessage('Title must be 5–200 characters.'),
+    body('description').optional().trim().isLength({ min: 10, max: 5000 }).withMessage('Description must be at least 10 characters.'),
+    body('categoryId').optional().isInt({ min: 1 }),
+    body('departmentId').optional({ nullable: true }).isInt({ min: 1 }),
+    body('priority').optional().isIn(COMPLAINT_PRIORITIES),
+  ],
+  validate,
+  complaintController.update
+);
 
-    const parsedDeptId = departmentId ? parseInt(departmentId) : null;
-    const complaint = await Complaint.create(title, description, studentId, categoryId, parsedDeptId);
+router.delete(
+  '/:id',
+  authenticate,
+  [param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.')],
+  validate,
+  complaintController.withdraw
+);
 
-    res.status(201).json({
-      message: 'Complaint submitted successfully',
-      success: true,
-      complaint: complaint
-    });
+router.post(
+  '/:id/reopen',
+  authenticate,
+  authorizeRoles('student'),
+  [
+    param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+    body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('Please provide a reason (min 5 characters) to reopen.'),
+  ],
+  validate,
+  complaintController.reopen
+);
 
-  } catch (error) {
-    console.error('Complaint creation error:', error.message);
-    res.status(500).json({ message: 'Failed to submit complaint', error: error.message });
-  }
-});
-
-// Get student's complaints
-router.get('/my-complaints', verifyToken, async (req, res) => {
-  try {
-    const studentId = req.userId;
-    const complaints = await Complaint.findByStudentId(studentId);
-
-    res.status(200).json({
-      message: 'Complaints retrieved successfully',
-      success: true,
-      count: complaints.length,
-      complaints: complaints
-    });
-
-  } catch (error) {
-    console.error('Get complaints error:', error.message);
-    res.status(500).json({ message: 'Failed to retrieve complaints', error: error.message });
-  }
-});
-
-// Get single complaint
-router.get('/:id', verifyToken, async (req, res) => {
-  try {
-    const complaintId = req.params.id;
-    const complaint = await Complaint.findById(complaintId);
-
-    if (!complaint) {
-      return res.status(404).json({ message: 'Complaint not found' });
-    }
-
-    res.status(200).json({
-      message: 'Complaint details retrieved successfully',
-      success: true,
-      complaint: complaint
-    });
-
-  } catch (error) {
-    console.error('Get complaint error:', error.message);
-    res.status(500).json({ message: 'Failed to retrieve complaint', error: error.message });
-  }
-});
-
-// Delete complaint
-router.delete('/:id', verifyToken, async (req, res) => {
-  try {
-    const complaintId = req.params.id;
-    const isUserAdmin = req.user?.role === 'admin' || req.userType === 'admin';
-    const studentId = isUserAdmin ? null : req.userId;
-
-    const deleted = await Complaint.delete(complaintId, studentId);
-    if (!deleted) {
-      return res.status(404).json({
-        success: false,
-        message: 'Complaint not found or you are not authorized to delete it',
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: 'Complaint deleted successfully',
-      complaintId: parseInt(complaintId),
-    });
-  } catch (error) {
-    console.error('Delete complaint error:', error.message);
-    res.status(500).json({ success: false, message: 'Failed to delete complaint', error: error.message });
-  }
-});
-
-// Get categories
-router.get('/categories', async (req, res) => {
-  try {
-    const categories = await Category.getAll();
-    res.status(200).json({
-      message: 'Categories retrieved successfully',
-      success: true,
-      categories: categories
-    });
-  } catch (error) {
-    console.error('Get categories error:', error.message);
-    res.status(500).json({ message: 'Failed to retrieve categories', error: error.message });
-  }
-});
-
-// Get departments
-router.get('/departments', async (req, res) => {
-  try {
-    const departments = await Department.getAll();
-    res.status(200).json({
-      message: 'Departments retrieved successfully',
-      success: true,
-      departments: departments
-    });
-  } catch (error) {
-    console.error('Get departments error:', error.message);
-    res.status(500).json({ message: 'Failed to retrieve departments', error: error.message });
-  }
-});
+router.post(
+  '/:id/responses',
+  authenticate,
+  upload.array('attachments', 5),
+  [
+    param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+    body('message').trim().isLength({ min: 2, max: 3000 }).withMessage('Response message cannot be empty.'),
+  ],
+  validate,
+  complaintController.addResponse
+);
 
 module.exports = router;

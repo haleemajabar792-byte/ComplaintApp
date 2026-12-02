@@ -1,21 +1,27 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, ActivityIndicator,
-  RefreshControl, StatusBar, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  RefreshControl,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
-import { API_URL } from '../../config/api';
+import apiClient, { extractErrorMessage } from '../../services/apiClient';
+import { useAuth } from '../../context/AuthContext';
+import { StatusBadge, PriorityBadge } from '../../components/Badges';
+import { LoadingState, ErrorBanner } from '../../components/StateViews';
+import { COLORS } from '../../theme/theme';
 
-// ─── StatCard component ──────────────────────────────────────────
-function StatCard({ label, value, icon, color, bg }) {
+function StatCard({ label, value, icon, color }) {
   return (
     <View style={[styles.card, { borderColor: color + '33' }]}>
       <View style={[styles.cardIcon, { backgroundColor: color + '18' }]}>
-        <Ionicons name={icon} size={22} color={color} />
+        <Ionicons name={icon} size={20} color={color} />
       </View>
       <Text style={styles.cardValue}>{value ?? '—'}</Text>
       <Text style={styles.cardLabel}>{label}</Text>
@@ -23,241 +29,260 @@ function StatCard({ label, value, icon, color, bg }) {
   );
 }
 
-// ─── Recent complaint row ────────────────────────────────────────
-function RecentRow({ item, onPress }) {
-  const statusColor = {
-    pending:     '#f59e0b',
-    'in progress': '#6366f1',
-    resolved:    '#10b981',
-  }[item.status?.toLowerCase()] || '#6b7280';
-
-  return (
-    <TouchableOpacity style={styles.recentRow} onPress={() => onPress(item)} activeOpacity={0.75}>
-      <View style={[styles.recentDot, { backgroundColor: statusColor }]} />
-      <View style={{ flex: 1 }}>
-        <Text style={styles.recentTitle} numberOfLines={1}>{item.title || item.subject || 'Untitled'}</Text>
-        <Text style={styles.recentMeta}>{item.category || 'General'} · {item.studentName || 'Student'}</Text>
-      </View>
-      <Text style={[styles.recentStatus, { color: statusColor }]}>
-        {item.status || 'Pending'}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
-export default function DashboardScreen({ navigation, onLogout }) {
-  const [stats,      setStats]      = useState(null);
-  const [recent,     setRecent]     = useState([]);
-  const [loading,    setLoading]    = useState(true);
+export default function DashboardScreen({ navigation }) {
+  const { user, unreadCount, refreshUnreadCount } = useAuth();
+  const [stats, setStats] = useState(null);
+  const [recent, setRecent] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [adminName,  setAdminName]  = useState('Admin');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // ── Load admin name from storage ───────────────────────────────
-  useEffect(() => {
-    AsyncStorage.getItem('name').then(n => n && setAdminName(n));
-  }, []);
-
-  // ── Fetch stats ────────────────────────────────────────────────
   const fetchData = useCallback(async () => {
     try {
-      const token = await AsyncStorage.getItem('token');
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const [statsRes, complaintsRes] = await Promise.all([
-        axios.get(`${API_URL}/api/admin/stats`,      { headers, timeout: 6000 }),
-        axios.get(`${API_URL}/api/admin/complaints`, { headers, timeout: 6000,
-          params: { limit: 5, sort: 'newest' } }),
+      setErrorMsg('');
+      const [statsRes, compRes] = await Promise.all([
+        apiClient.get('/admin/dashboard/stats'),
+        apiClient.get('/admin/complaints', { params: { limit: 5, page: 1, sort: 'queue' } }),
+        refreshUnreadCount(),
       ]);
-
-      const statsPayload = statsRes.data.stats || statsRes.data;
-      setStats(statsPayload);
-      setRecent(complaintsRes.data.complaints || complaintsRes.data || []);
-    } catch (error) {
-      console.error('Dashboard fetch error:', error.response?.data || error.message);
+      setStats(statsRes.data?.stats || statsRes.data);
+      setRecent(compRes.data?.complaints || []);
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err, 'Failed to load admin dashboard.'));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [refreshUnreadCount]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [fetchData])
+  );
 
-  const onRefresh = () => { setRefreshing(true); fetchData(); };
-
-  const handleLogout = () => {
-    Alert.alert('Logout', 'Are you sure you want to logout?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Logout', style: 'destructive', onPress: onLogout },
-    ]);
-  };
-
-  const goToDetail = (item) =>
-    navigation.navigate('Complaints', {
-      screen: 'ComplaintDetailAdmin',
-      params: { complaint: item },
-    });
-
-  // ── Render ─────────────────────────────────────────────────────
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#f59e0b" />
-      </View>
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <LoadingState message="Loading admin dashboard..." color={COLORS.adminAccent} />
+      </SafeAreaView>
     );
   }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
-
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#f59e0b" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(); }} tintColor={COLORS.adminAccent} />}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Header ── */}
         <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>Good day,</Text>
-            <Text style={styles.name}>{adminName} 👋</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.greeting}>Welcome back,</Text>
+            <Text style={styles.name}>{user?.name || 'Admin'}</Text>
+            <View style={styles.roleBadge}>
+              <Ionicons name="shield-checkmark-outline" size={12} color={COLORS.adminAccent} />
+              <Text style={styles.roleBadgeText}>{(user?.role || 'admin').replace('_', ' ').toUpperCase()}</Text>
+            </View>
           </View>
-          <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-            <Ionicons name="log-out-outline" size={20} color="#f87171" />
+          <View style={styles.headerActions}>
+            <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('AdminNotifications')}>
+              <Ionicons name="notifications-outline" size={20} color={COLORS.textPrimary} />
+              {unreadCount > 0 && (
+                <View style={styles.bellBadge}>
+                  <Text style={styles.bellBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('AdminSettings')}>
+              <Ionicons name="settings-outline" size={20} color={COLORS.textPrimary} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <ErrorBanner message={errorMsg} onRetry={fetchData} />
+
+        <Text style={styles.sectionTitle}>Overview</Text>
+        <View style={styles.cardGrid}>
+          <StatCard label="Total Tickets" value={stats?.total} icon="layers-outline" color={COLORS.primary} />
+          <StatCard label="Open / Pending" value={(stats?.submitted || 0) + (stats?.pending || 0) + (stats?.reopened || 0)} icon="time-outline" color={COLORS.warning} />
+          <StatCard label="In Progress / Fwd" value={(stats?.inProgress || 0) + (stats?.forwarded || 0)} icon="git-branch-outline" color={COLORS.info} />
+          <StatCard label="Resolved / Closed" value={(stats?.resolved || 0) + (stats?.closed || 0)} icon="checkmark-circle-outline" color={COLORS.success} />
+        </View>
+
+        <View style={styles.kpiRow}>
+          <View style={styles.kpiBox}>
+            <Text style={styles.kpiVal}>{stats?.resolutionRate ?? 0}%</Text>
+            <Text style={styles.kpiLbl}>Resolution Rate</Text>
+          </View>
+          <View style={styles.kpiBox}>
+            <Text style={styles.kpiVal}>{stats?.avgResolutionHours ?? 0}h</Text>
+            <Text style={styles.kpiLbl}>Avg Resolution</Text>
+          </View>
+          <View style={styles.kpiBox}>
+            <Text style={styles.kpiVal}>{stats?.averageRating ?? 0} ★</Text>
+            <Text style={styles.kpiLbl}>Satisfaction</Text>
+          </View>
+        </View>
+
+        <Text style={styles.sectionTitle}>Quick Navigation</Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.navigate('Complaints')}>
+            <Ionicons name="list-outline" size={20} color={COLORS.primary} />
+            <Text style={styles.actionText}>Queue</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.navigate('Assign')}>
+            <Ionicons name="git-branch-outline" size={20} color={COLORS.adminAccent} />
+            <Text style={styles.actionText}>Route</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.navigate('Departments')}>
+            <Ionicons name="business-outline" size={20} color={COLORS.info} />
+            <Text style={styles.actionText}>Depts</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.navigate('Reports')}>
+            <Ionicons name="bar-chart-outline" size={20} color={COLORS.success} />
+            <Text style={styles.actionText}>Reports</Text>
           </TouchableOpacity>
         </View>
 
-        {/* ── Admin badge ── */}
-        <View style={styles.badge}>
-          <Ionicons name="shield-checkmark-outline" size={13} color="#f59e0b" />
-          <Text style={styles.badgeText}>Admin Panel</Text>
-        </View>
-
-        {/* ── Stat cards ── */}
-        <Text style={styles.sectionTitle}>Overview</Text>
-        <View style={styles.cardGrid}>
-          <StatCard label="Total"       value={stats?.total}      icon="layers-outline"          color="#6366f1" />
-          <StatCard label="Pending"     value={stats?.pending}    icon="time-outline"            color="#f59e0b" />
-          <StatCard label="In Progress" value={stats?.inProgress} icon="reload-circle-outline"   color="#3b82f6" />
-          <StatCard label="Resolved"    value={stats?.resolved}   icon="checkmark-circle-outline" color="#10b981" />
-        </View>
-
-        {/* ── Recent complaints ── */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent Complaints</Text>
+          <Text style={styles.sectionTitle}>Priority Queue (FIFO)</Text>
           <TouchableOpacity onPress={() => navigation.navigate('Complaints')}>
-            <Text style={styles.seeAll}>See All</Text>
+            <Text style={styles.seeAll}>Open Queue</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.recentBox}>
           {recent.length === 0 ? (
-            <Text style={styles.empty}>No complaints yet.</Text>
+            <Text style={styles.empty}>No complaints in queue.</Text>
           ) : (
             recent.map((item, i) => (
-              <React.Fragment key={item._id || i}>
-                <RecentRow item={item} onPress={goToDetail} />
+              <React.Fragment key={item.id}>
+                <TouchableOpacity
+                  style={styles.recentRow}
+                  onPress={() =>
+                    navigation.navigate('Complaints', {
+                      screen: 'ComplaintDetailAdmin',
+                      params: { complaintId: item.id, complaint: item },
+                    })
+                  }
+                >
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                      <Text style={styles.ticket}>{item.ticketNumber}</Text>
+                      <PriorityBadge priority={item.priority} />
+                    </View>
+                    <Text style={styles.recentTitle} numberOfLines={1}>{item.title}</Text>
+                    <Text style={styles.recentMeta}>{item.categoryName} • {item.studentName}</Text>
+                  </View>
+                  <StatusBadge status={item.status} compact />
+                </TouchableOpacity>
                 {i < recent.length - 1 && <View style={styles.rowDivider} />}
               </React.Fragment>
             ))
           )}
         </View>
-
-        {/* ── Quick actions ── */}
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-        <View style={styles.actionRow}>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => navigation.navigate('Complaints')}
-          >
-            <Ionicons name="list-outline" size={20} color="#6366f1" />
-            <Text style={styles.actionText}>All Complaints</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => navigation.navigate('Assign')}
-          >
-            <Ionicons name="git-branch-outline" size={20} color="#f59e0b" />
-            <Text style={styles.actionText}>Assign</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => navigation.navigate('Reports')}
-          >
-            <Ionicons name="bar-chart-outline" size={20} color="#10b981" />
-            <Text style={styles.actionText}>Reports</Text>
-          </TouchableOpacity>
-        </View>
-
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#0b0f19' },
-  center: { flex: 1, backgroundColor: '#0b0f19', justifyContent: 'center', alignItems: 'center' },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { paddingHorizontal: 20, paddingBottom: 32 },
-
-  header: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'flex-start', marginTop: 16, marginBottom: 12,
-  },
-  greeting: { fontSize: 13, color: '#9ca3af', fontWeight: '500' },
-  name:     { fontSize: 22, color: '#ffffff', fontWeight: '800', marginTop: 2 },
-  logoutBtn: {
-    width: 40, height: 40, borderRadius: 20,
-    backgroundColor: 'rgba(248,113,113,0.10)',
-    justifyContent: 'center', alignItems: 'center',
-  },
-
-  badge: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 16, marginBottom: 18 },
+  greeting: { fontSize: 13, color: COLORS.textSecondary },
+  name: { fontSize: 22, color: COLORS.textPrimary, fontWeight: '800', marginTop: 2 },
+  roleBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(245,158,11,0.10)',
-    borderWidth: 1, borderColor: 'rgba(245,158,11,0.25)',
-    borderRadius: 99, paddingHorizontal: 12, paddingVertical: 4,
-    marginBottom: 24,
+    backgroundColor: COLORS.adminSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.3)',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    marginTop: 6,
   },
-  badgeText: { color: '#f59e0b', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
-
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#ffffff', marginBottom: 12 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, marginTop: 8 },
-  seeAll: { fontSize: 13, color: '#f59e0b', fontWeight: '600' },
-
-  // 2x2 card grid
-  cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 28 },
+  roleBadgeText: { color: COLORS.adminAccent, fontSize: 10, fontWeight: '700' },
+  headerActions: { flexDirection: 'row', gap: 8 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: COLORS.danger,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+  },
+  bellBadgeText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  sectionTitle: { fontSize: 13, fontWeight: '700', color: COLORS.textMuted, textTransform: 'uppercase', letterSpacing: 0.7, marginBottom: 10 },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
+  seeAll: { fontSize: 13, color: COLORS.adminAccent, fontWeight: '600', marginBottom: 10 },
+  cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 },
   card: {
-    flex: 1, minWidth: '45%',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1, borderRadius: 14,
-    padding: 16, alignItems: 'flex-start', gap: 8,
+    flex: 1,
+    minWidth: '46%',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 6,
   },
-  cardIcon: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-  cardValue: { fontSize: 26, fontWeight: '800', color: '#ffffff' },
-  cardLabel: { fontSize: 12, color: '#9ca3af', fontWeight: '500' },
-
-  // Recent list
-  recentBox: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 14, overflow: 'hidden', marginBottom: 28,
+  cardIcon: { width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  cardValue: { fontSize: 24, fontWeight: '800', color: COLORS.textPrimary },
+  cardLabel: { fontSize: 12, color: COLORS.textSecondary },
+  kpiRow: { flexDirection: 'row', gap: 10, marginBottom: 22 },
+  kpiBox: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
-  recentRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
-  recentDot: { width: 8, height: 8, borderRadius: 4 },
-  recentTitle: { fontSize: 13, fontWeight: '600', color: '#ffffff' },
-  recentMeta:  { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  recentStatus:{ fontSize: 11, fontWeight: '600' },
-  rowDivider:  { height: 1, backgroundColor: 'rgba(255,255,255,0.05)' },
-  empty:       { color: '#6b7280', fontSize: 13, padding: 16, textAlign: 'center' },
-
-  // Quick actions
-  actionRow: { flexDirection: 'row', gap: 10 },
+  kpiVal: { color: COLORS.textPrimary, fontSize: 17, fontWeight: '800' },
+  kpiLbl: { color: COLORS.textMuted, fontSize: 10, marginTop: 2 },
+  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 22 },
   actionBtn: {
     flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 12, paddingVertical: 14,
-    alignItems: 'center', gap: 6,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    gap: 5,
   },
-  actionText: { fontSize: 12, color: '#9ca3af', fontWeight: '600' },
+  actionText: { fontSize: 11, color: COLORS.textSecondary, fontWeight: '600' },
+  recentBox: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  recentRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
+  ticket: { fontSize: 11, fontWeight: '800', color: COLORS.adminAccent },
+  recentTitle: { fontSize: 14, fontWeight: '700', color: COLORS.textPrimary },
+  recentMeta: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
+  rowDivider: { height: 1, backgroundColor: COLORS.border },
+  empty: { color: COLORS.textMuted, fontSize: 13, padding: 18, textAlign: 'center' },
 });

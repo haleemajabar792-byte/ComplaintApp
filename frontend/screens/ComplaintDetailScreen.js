@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,316 +8,479 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  Modal,
+  Linking,
+  RefreshControl,
+  KeyboardAvoidingView,
+  Platform,
   StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
+import apiClient, { extractErrorMessage } from '../services/apiClient';
 import { API_URL } from '../config/api';
-
-const STATUS_MAP = {
-  pending:       { color: '#f59e0b', label: 'Pending',     icon: 'time-outline' },
-  'in-progress': { color: '#3b82f6', label: 'In Progress', icon: 'hourglass-outline' },
-  'in progress': { color: '#3b82f6', label: 'In Progress', icon: 'hourglass-outline' },
-  resolved:      { color: '#10b981', label: 'Resolved',    icon: 'checkmark-circle-outline' },
-  closed:        { color: '#6b7280', label: 'Closed',      icon: 'lock-closed-outline' },
-  rejected:      { color: '#ef4444', label: 'Rejected',    icon: 'close-circle-outline' },
-};
-
-const PRIORITY_MAP = {
-  low:    { color: '#10b981', label: 'Low' },
-  medium: { color: '#3b82f6', label: 'Medium' },
-  high:   { color: '#f59e0b', label: 'High' },
-  urgent: { color: '#ef4444', label: 'Urgent' },
-};
+import { StatusBadge, PriorityBadge } from '../components/Badges';
+import { LoadingState, ErrorBanner } from '../components/StateViews';
+import { COLORS } from '../theme/theme';
 
 function DetailRow({ icon, label, value }) {
   return (
     <View style={styles.detailRow}>
       <View style={styles.detailLeft}>
-        <Ionicons name={icon} size={18} color="#6366f1" style={{ marginRight: 10 }} />
+        <Ionicons name={icon} size={16} color={COLORS.primary} style={{ marginRight: 8 }} />
         <Text style={styles.detailLabel}>{label}</Text>
       </View>
-      <Text style={styles.detailValue} numberOfLines={1}>{value}</Text>
-    </View>
-  );
-}
-
-function TimelineStep({ title, subtitle, desc, isCompleted, isLast }) {
-  return (
-    <View style={styles.stepRow}>
-      <View style={styles.stepLeft}>
-        <View style={[styles.stepNode, isCompleted && styles.stepNodeDone]}>
-          {isCompleted && <Ionicons name="checkmark" size={11} color="#fff" />}
-        </View>
-        {!isLast && <View style={[styles.stepLine, isCompleted && styles.stepLineDone]} />}
-      </View>
-      <View style={styles.stepContent}>
-        <Text style={[styles.stepTitle, isCompleted && styles.stepTitleDone]}>{title}</Text>
-        <Text style={styles.stepSubtitle}>{subtitle}</Text>
-        <Text style={styles.stepDesc}>{desc}</Text>
-      </View>
+      <Text style={styles.detailValue} numberOfLines={2}>{value || '—'}</Text>
     </View>
   );
 }
 
 export default function ComplaintDetailScreen({ route, navigation }) {
-  const { complaint } = route.params || {};
+  const paramComplaint = route.params?.complaint || null;
+  const complaintId = route.params?.complaintId || paramComplaint?.id;
 
+  const [complaint, setComplaint] = useState(paramComplaint);
   const [feedback, setFeedback] = useState(null);
   const [rating, setRating] = useState(5);
   const [comments, setComments] = useState('');
-  const [loadingFeedback, setLoadingFeedback] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const [replyText, setReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
-  const complaintId = complaint?.id || complaint?.ComplaintID || complaint?._id;
+  // Edit modal
+  const [editModal, setEditModal] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
-  useEffect(() => {
-    if (complaintId) {
-      fetchFeedback();
+  // Reopen modal
+  const [reopenModal, setReopenModal] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopening, setReopening] = useState(false);
+
+  const loadDetail = useCallback(async () => {
+    if (!complaintId) {
+      setLoading(false);
+      return;
+    }
+    try {
+      setErrorMsg('');
+      const [compRes, fbRes] = await Promise.all([
+        apiClient.get(`/complaints/${complaintId}`),
+        apiClient.get(`/feedback/complaint/${complaintId}`).catch(() => ({ data: {} })),
+      ]);
+      if (compRes.data?.complaint) {
+        setComplaint(compRes.data.complaint);
+      }
+      if (fbRes.data?.feedback) {
+        setFeedback(fbRes.data.feedback);
+        setRating(fbRes.data.feedback.rating || 5);
+        setComments(fbRes.data.feedback.comments || '');
+      }
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err, 'Failed to load complaint details.'));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, [complaintId]);
 
-  const fetchFeedback = async () => {
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const handleSendReply = async () => {
+    if (!replyText.trim()) return;
+    setSendingReply(true);
     try {
-      setLoadingFeedback(true);
-      const token = await AsyncStorage.getItem('token');
-      if (!token) return;
-
-      const res = await axios.get(`${API_URL}/api/feedback/complaint/${complaintId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        timeout: 5000,
+      await apiClient.post(`/complaints/${complaintId}/responses`, {
+        message: replyText.trim(),
       });
-
-      if (res.data?.feedback) {
-        setFeedback(res.data.feedback);
-        setRating(res.data.feedback.Rating || 5);
-        setComments(res.data.feedback.Comments || '');
-      }
-    } catch (_) {
-      // Feedback might not exist yet
+      setReplyText('');
+      await loadDetail();
+    } catch (err) {
+      Alert.alert('Reply Failed', extractErrorMessage(err));
     } finally {
-      setLoadingFeedback(false);
+      setSendingReply(false);
+    }
+  };
+
+  const handleSaveEdit = async () => {
+    if (editTitle.trim().length < 5 || editDesc.trim().length < 10) {
+      Alert.alert('Validation', 'Title (min 5 chars) and description (min 10 chars) are required.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await apiClient.put(`/complaints/${complaintId}`, {
+        title: editTitle.trim(),
+        description: editDesc.trim(),
+      });
+      if (res.data?.complaint) setComplaint(res.data.complaint);
+      setEditModal(false);
+      Alert.alert('Updated', 'Your complaint details have been updated.');
+    } catch (err) {
+      Alert.alert('Update Failed', extractErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleWithdraw = () => {
+    Alert.alert('Withdraw Complaint', 'Are you sure you want to withdraw this complaint?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Withdraw',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await apiClient.delete(`/complaints/${complaintId}`);
+            Alert.alert('Withdrawn', 'Complaint has been withdrawn.', [
+              { text: 'OK', onPress: () => navigation.goBack() },
+            ]);
+          } catch (err) {
+            Alert.alert('Error', extractErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleReopen = async () => {
+    if (reopenReason.trim().length < 5) {
+      Alert.alert('Reason Required', 'Please explain why you are reopening this complaint.');
+      return;
+    }
+    setReopening(true);
+    try {
+      const res = await apiClient.post(`/complaints/${complaintId}/reopen`, {
+        reason: reopenReason.trim(),
+      });
+      if (res.data?.complaint) setComplaint(res.data.complaint);
+      setReopenReason('');
+      setReopenModal(false);
+      Alert.alert('Reopened', 'Your complaint has been reopened for review.');
+    } catch (err) {
+      Alert.alert('Cannot Reopen', extractErrorMessage(err));
+    } finally {
+      setReopening(false);
     }
   };
 
   const handleSubmitFeedback = async () => {
-    if (!complaintId) return;
-
     setSubmittingFeedback(true);
     try {
-      const token = await AsyncStorage.getItem('token');
-      const res = await axios.post(
-        `${API_URL}/api/feedback`,
-        {
-          complaintId: parseInt(complaintId),
-          rating,
-          comments,
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          timeout: 6000,
-        }
-      );
-
-      if (res.data?.success) {
-        setFeedback(res.data.feedback || { Rating: rating, Comments: comments });
-        Alert.alert('⭐ Thank You!', 'Your feedback has been submitted successfully.');
-      }
+      const res = await apiClient.post('/feedback', {
+        complaintId: Number(complaintId),
+        rating,
+        comments,
+      });
+      if (res.data?.feedback) setFeedback(res.data.feedback);
+      Alert.alert('Thank You', 'Your feedback has been recorded.');
     } catch (err) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to submit feedback.');
+      Alert.alert('Error', extractErrorMessage(err));
     } finally {
       setSubmittingFeedback(false);
     }
   };
 
+  if (loading && !complaint) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <LoadingState message="Loading ticket details..." />
+      </SafeAreaView>
+    );
+  }
+
   if (!complaint) {
     return (
       <SafeAreaView style={styles.safe} edges={['top']}>
         <View style={styles.center}>
-          <Ionicons name="alert-circle-outline" size={48} color="#ef4444" />
-          <Text style={styles.errText}>No complaint data found</Text>
-          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-            <Text style={styles.backBtnText}>Go Back</Text>
+          <Ionicons name="alert-circle-outline" size={48} color={COLORS.danger} />
+          <Text style={styles.errText}>Complaint not found</Text>
+          <TouchableOpacity style={styles.backFallbackBtn} onPress={() => navigation.goBack()}>
+            <Text style={{ color: '#fff', fontWeight: '700' }}>Go Back</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
   }
 
-  const status = (complaint.status || 'pending').toLowerCase();
-  const priority = (complaint.priority || 'medium').toLowerCase();
-  const sc = STATUS_MAP[status] || STATUS_MAP.pending;
-  const pc = PRIORITY_MAP[priority] || PRIORITY_MAP.medium;
-
-  const isReviewed = status !== 'pending';
-  const isResolved = status === 'resolved' || status === 'closed';
+  const canModify = ['Submitted', 'Pending'].includes(complaint.status);
+  const isResolvedOrClosed = ['Resolved', 'Closed'].includes(complaint.status);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
 
-      {/* Header bar */}
       <View style={styles.topBar}>
         <TouchableOpacity style={styles.topBackBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={22} color="#ffffff" />
+          <Ionicons name="arrow-back" size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.topBarTitle} numberOfLines={1}>Complaint Details</Text>
+        <Text style={styles.topBarTitle}>{complaint.ticketNumber || `Ticket #${complaint.id}`}</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadDetail(); }} tintColor={COLORS.primary} />}
+        >
+          <ErrorBanner message={errorMsg} onRetry={loadDetail} />
 
-        {/* Title Section */}
-        <Text style={styles.title}>{complaint.title}</Text>
-        <Text style={styles.date}>Submitted on {complaint.date || 'N/A'}</Text>
+          <Text style={styles.title}>{complaint.title}</Text>
+          <Text style={styles.date}>Submitted {new Date(complaint.submittedAt || complaint.createdAt).toLocaleString()}</Text>
 
-        {/* Status + Priority Badges */}
-        <View style={styles.badgeRow}>
-          <View style={[styles.badge, { backgroundColor: sc.color + '18', borderColor: sc.color + '40' }]}>
-            <Ionicons name={sc.icon} size={13} color={sc.color} style={{ marginRight: 5 }} />
-            <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label}</Text>
-          </View>
-          <View style={[styles.badge, { borderColor: pc.color + '40' }]}>
-            <View style={[styles.priorityDot, { backgroundColor: pc.color }]} />
-            <Text style={[styles.badgeText, { color: pc.color }]}>{pc.label} Priority</Text>
-          </View>
-        </View>
-
-        {/* Details Card */}
-        <View style={styles.card}>
-          <DetailRow icon="business-outline" label="Institute" value={complaint.institute || 'General'} />
-          <View style={styles.separator} />
-          <DetailRow icon="folder-outline" label="Category" value={complaint.category || 'General'} />
-          <View style={styles.separator} />
-          <DetailRow icon="people-outline" label="Department" value={complaint.department || 'Awaiting Assignment'} />
-          <View style={styles.separator} />
-          <DetailRow icon="finger-print-outline" label="Complaint ID" value={'#' + (complaint.id || 'N/A')} />
-        </View>
-
-        {/* Description */}
-        <Text style={styles.sectionLabel}>Description</Text>
-        <View style={styles.card}>
-          <Text style={styles.descText}>{complaint.description || 'No description provided.'}</Text>
-        </View>
-
-        {/* Timeline */}
-        <Text style={styles.sectionLabel}>Processing Timeline</Text>
-        <View style={styles.card}>
-          <TimelineStep
-            title="Complaint Submitted"
-            subtitle={complaint.date || 'Today'}
-            desc="Your complaint has been logged in the system."
-            isCompleted={true}
-            isLast={false}
-          />
-          <TimelineStep
-            title="Under Review & Routing"
-            subtitle={isReviewed ? (complaint.department || 'Assigned to Department') : 'Awaiting Administration'}
-            desc="The administration reviews and assigns your issue."
-            isCompleted={isReviewed}
-            isLast={false}
-          />
-          <TimelineStep
-            title="Resolution"
-            subtitle={isResolved ? 'Resolved' : 'In Progress'}
-            desc="The department resolves the issue."
-            isCompleted={isResolved}
-            isLast={true}
-          />
-        </View>
-
-        {/* ⭐ FEEDBACK SECTION (Visible when resolved or closed) */}
-        {isResolved && (
-          <>
-            <Text style={styles.sectionLabel}>Resolution Feedback</Text>
-            <View style={[styles.card, styles.feedbackCard]}>
-              <View style={styles.feedbackHeader}>
-                <Ionicons name="star" size={20} color="#f59e0b" />
-                <Text style={styles.feedbackTitle}>
-                  {feedback ? 'Your Rating & Feedback' : 'Rate Your Resolution'}
-                </Text>
+          <View style={styles.badgeRow}>
+            <StatusBadge status={complaint.status} />
+            <PriorityBadge priority={complaint.priority} />
+            {complaint.isAnonymous && (
+              <View style={styles.anonTag}>
+                <Ionicons name="eye-off-outline" size={12} color={COLORS.purple} />
+                <Text style={styles.anonTagText}>Anonymous</Text>
               </View>
+            )}
+          </View>
 
-              {loadingFeedback ? (
-                <ActivityIndicator size="small" color="#6366f1" style={{ marginVertical: 12 }} />
-              ) : (
-                <>
-                  <Text style={styles.feedbackSub}>
-                    {feedback
-                      ? 'Thank you for sharing your experience with our team.'
-                      : 'How satisfied are you with the resolution of this complaint?'}
-                  </Text>
-
-                  {/* Star rating buttons */}
-                  <View style={styles.starRow}>
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <TouchableOpacity
-                        key={star}
-                        disabled={!!feedback}
-                        onPress={() => setRating(star)}
-                        style={styles.starBtn}
-                      >
-                        <Ionicons
-                          name={star <= rating ? 'star' : 'star-outline'}
-                          size={32}
-                          color="#f59e0b"
-                        />
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  {/* Feedback comments */}
-                  {feedback ? (
-                    feedback.Comments ? (
-                      <View style={styles.submittedCommentBox}>
-                        <Text style={styles.submittedCommentText}>"{feedback.Comments}"</Text>
-                      </View>
-                    ) : null
-                  ) : (
-                    <>
-                      <TextInput
-                        style={styles.commentInput}
-                        placeholder="Share any comments or suggestions (optional)..."
-                        placeholderTextColor="#4b5563"
-                        value={comments}
-                        onChangeText={setComments}
-                        multiline
-                        numberOfLines={3}
-                      />
-                      <TouchableOpacity
-                        style={[styles.submitFeedbackBtn, submittingFeedback && styles.btnDisabled]}
-                        onPress={handleSubmitFeedback}
-                        disabled={submittingFeedback}
-                      >
-                        {submittingFeedback ? (
-                          <ActivityIndicator color="#fff" size="small" />
-                        ) : (
-                          <>
-                            <Ionicons name="send" size={16} color="#fff" style={{ marginRight: 6 }} />
-                            <Text style={styles.submitFeedbackText}>Submit Feedback</Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </>
-              )}
+          {canModify && (
+            <View style={styles.studentActionRow}>
+              <TouchableOpacity
+                style={styles.editBtn}
+                onPress={() => {
+                  setEditTitle(complaint.title);
+                  setEditDesc(complaint.description);
+                  setEditModal(true);
+                }}
+              >
+                <Ionicons name="create-outline" size={16} color={COLORS.primary} />
+                <Text style={styles.editBtnText}>Edit Complaint</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.withdrawBtn} onPress={handleWithdraw}>
+                <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                <Text style={styles.withdrawBtnText}>Withdraw</Text>
+              </TouchableOpacity>
             </View>
-          </>
-        )}
+          )}
 
-      </ScrollView>
+          {isResolvedOrClosed && (
+            <TouchableOpacity style={styles.reopenBtn} onPress={() => setReopenModal(true)}>
+              <Ionicons name="refresh-circle-outline" size={18} color={COLORS.warning} />
+              <Text style={styles.reopenBtnText}>Unsatisfied? Reopen Complaint</Text>
+            </TouchableOpacity>
+          )}
+
+          <View style={styles.card}>
+            <DetailRow icon="folder-outline" label="Category" value={complaint.categoryName} />
+            <View style={styles.separator} />
+            <DetailRow icon="git-branch-outline" label="Department" value={complaint.departmentName || 'Awaiting Assignment'} />
+            <View style={styles.separator} />
+            <DetailRow icon="business-outline" label="Institute" value={complaint.institute} />
+            {!!complaint.deadlineAt && (
+              <>
+                <View style={styles.separator} />
+                <DetailRow icon="alarm-outline" label="Target Deadline" value={new Date(complaint.deadlineAt).toDateString()} />
+              </>
+            )}
+          </View>
+
+          <Text style={styles.sectionLabel}>Description</Text>
+          <View style={styles.card}>
+            <Text style={styles.descText}>{complaint.description}</Text>
+            {!!complaint.resolutionSummary && (
+              <View style={styles.outcomeBox}>
+                <Text style={styles.outcomeTitle}>Resolution Summary</Text>
+                <Text style={styles.outcomeText}>{complaint.resolutionSummary}</Text>
+              </View>
+            )}
+            {!!complaint.rejectionReason && (
+              <View style={[styles.outcomeBox, { borderLeftColor: COLORS.danger }]}>
+                <Text style={[styles.outcomeTitle, { color: COLORS.danger }]}>Rejection Reason</Text>
+                <Text style={styles.outcomeText}>{complaint.rejectionReason}</Text>
+              </View>
+            )}
+          </View>
+
+          {Array.isArray(complaint.attachments) && complaint.attachments.length > 0 && (
+            <>
+              <Text style={styles.sectionLabel}>Attachments ({complaint.attachments.length})</Text>
+              <View style={styles.card}>
+                {complaint.attachments.map((att) => (
+                  <TouchableOpacity
+                    key={att.id}
+                    style={styles.attachRow}
+                    onPress={() => Linking.openURL(`${API_URL}${att.file_path}`)}
+                  >
+                    <Ionicons name={att.mime_type?.includes('pdf') ? 'document-text-outline' : 'image-outline'} size={18} color={COLORS.primary} />
+                    <Text style={styles.attachName} numberOfLines={1}>{att.original_name}</Text>
+                    <Ionicons name="open-outline" size={16} color={COLORS.textMuted} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
+
+          {/* Real Audit Trail Timeline */}
+          <Text style={styles.sectionLabel}>Audit Timeline</Text>
+          <View style={styles.card}>
+            {(complaint.history || []).length === 0 ? (
+              <Text style={styles.mutedText}>No history entries recorded yet.</Text>
+            ) : (
+              complaint.history.map((h, idx) => {
+                const isLast = idx === complaint.history.length - 1;
+                return (
+                  <View key={h.id} style={styles.stepRow}>
+                    <View style={styles.stepLeft}>
+                      <View style={styles.stepNode}>
+                        <Ionicons name="checkmark" size={11} color="#fff" />
+                      </View>
+                      {!isLast && <View style={styles.stepLine} />}
+                    </View>
+                    <View style={styles.stepContent}>
+                      <Text style={styles.stepTitle}>
+                        {h.to_status ? `${h.action.replace(/_/g, ' ')} → ${h.to_status}` : h.action.replace(/_/g, ' ')}
+                      </Text>
+                      <Text style={styles.stepSubtitle}>
+                        {h.actor_name} ({h.actor_role}) • {new Date(h.created_at).toLocaleString()}
+                      </Text>
+                      {!!h.remarks && <Text style={styles.stepDesc}>{h.remarks}</Text>}
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
+
+          {/* Responses Thread */}
+          <Text style={styles.sectionLabel}>Updates & Responses</Text>
+          <View style={styles.card}>
+            {(complaint.responses || []).length === 0 ? (
+              <Text style={styles.mutedText}>No responses yet.</Text>
+            ) : (
+              complaint.responses.map((r) => (
+                <View key={r.id} style={[styles.msgBubble, r.responder_role === 'student' && styles.msgBubbleMine]}>
+                  <View style={styles.msgHeader}>
+                    <Text style={styles.msgSender}>{r.responder_name || r.responder_role}</Text>
+                    <Text style={styles.msgTime}>{new Date(r.created_at).toLocaleString()}</Text>
+                  </View>
+                  <Text style={styles.msgBody}>{r.message}</Text>
+                </View>
+              ))
+            )}
+
+            <View style={styles.replyRow}>
+              <TextInput
+                style={styles.replyInput}
+                placeholder="Write a follow-up message..."
+                placeholderTextColor={COLORS.placeholder}
+                value={replyText}
+                onChangeText={setReplyText}
+                multiline
+              />
+              <TouchableOpacity
+                style={[styles.replyBtn, (!replyText.trim() || sendingReply) && { opacity: 0.5 }]}
+                onPress={handleSendReply}
+                disabled={!replyText.trim() || sendingReply}
+              >
+                {sendingReply ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="send" size={16} color="#fff" />}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Post-Resolution Feedback */}
+          {isResolvedOrClosed && (
+            <>
+              <Text style={styles.sectionLabel}>Resolution Feedback</Text>
+              <View style={[styles.card, styles.feedbackCard]}>
+                <Text style={styles.feedbackTitle}>{feedback ? 'Your Submitted Rating' : 'Rate Resolution Quality'}</Text>
+                <View style={styles.starRow}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <TouchableOpacity key={star} disabled={!!feedback} onPress={() => setRating(star)} style={{ padding: 4 }}>
+                      <Ionicons name={star <= rating ? 'star' : 'star-outline'} size={30} color={COLORS.warning} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {feedback ? (
+                  feedback.comments ? <Text style={styles.feedbackComment}>"{feedback.comments}"</Text> : null
+                ) : (
+                  <>
+                    <TextInput
+                      style={styles.commentInput}
+                      placeholder="Optional comments..."
+                      placeholderTextColor={COLORS.placeholder}
+                      value={comments}
+                      onChangeText={setComments}
+                      multiline
+                    />
+                    <TouchableOpacity style={styles.submitFeedbackBtn} onPress={handleSubmitFeedback} disabled={submittingFeedback}>
+                      {submittingFeedback ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Submit Feedback</Text>}
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Edit Modal */}
+      <Modal visible={editModal} transparent animationType="slide" onRequestClose={() => setEditModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>Edit Complaint</Text>
+            <TextInput style={styles.modalInput} value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={COLORS.placeholder} />
+            <TextInput style={[styles.modalInput, { minHeight: 90, textAlignVertical: 'top' }]} value={editDesc} onChangeText={setEditDesc} placeholder="Description" placeholderTextColor={COLORS.placeholder} multiline />
+            <View style={styles.modalBtns}>
+              <TouchableOpacity style={styles.modalCancel} onPress={() => setEditModal(false)}>
+                <Text style={{ color: COLORS.textSecondary, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalConfirm} onPress={handleSaveEdit} disabled={savingEdit}>
+                {savingEdit ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Save</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Reopen Modal */}
+      <Modal visible={reopenModal} transparent animationType="slide" onRequestClose={() => setReopenModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>Reopen Complaint</Text>
+            <Text style={styles.modalSub}>Explain why this issue needs further attention:</Text>
+            <TextInput
+              style={[styles.modalInput, { minHeight: 90, textAlignVertical: 'top' }]}
+              value={reopenReason}
+              onChangeText={setReopenReason}
+              placeholder="Reason for reopening..."
+              placeholderTextColor={COLORS.placeholder}
+              multiline
+            />
+            <View style={styles.modalBtns}>
+              <TouchableOpacity style={styles.modalCancel} onPress={() => setReopenModal(false)}>
+                <Text style={{ color: COLORS.textSecondary, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modalConfirm, { backgroundColor: COLORS.warning }]} onPress={handleReopen} disabled={reopening}>
+                {reopening ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Reopen Ticket</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: '#0b0f19',
-  },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  errText: { color: COLORS.danger, fontSize: 16, fontWeight: '700', marginTop: 12, marginBottom: 16 },
+  backFallbackBtn: { backgroundColor: COLORS.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -325,7 +488,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
+    borderBottomColor: COLORS.border,
   },
   topBackBtn: {
     width: 40,
@@ -335,263 +498,174 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  topBarTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#ffffff',
+  topBarTitle: { fontSize: 15, fontWeight: '800', color: COLORS.primary },
+  scroll: { padding: 20, paddingBottom: 40 },
+  title: { fontSize: 21, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 4 },
+  date: { fontSize: 12, color: COLORS.textMuted, marginBottom: 12 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  anonTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+    backgroundColor: COLORS.purpleSoft,
   },
-  center: {
+  anonTagText: { color: COLORS.purple, fontSize: 10, fontWeight: '700' },
+  studentActionRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  editBtn: {
     flex: 1,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
-  },
-  errText: {
-    fontSize: 16,
-    color: '#ef4444',
-    fontWeight: '600',
-    marginTop: 12,
-    marginBottom: 20,
-  },
-  backBtn: {
-    backgroundColor: '#6366f1',
-    paddingHorizontal: 24,
-    paddingVertical: 11,
+    gap: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.35)',
     borderRadius: 10,
+    paddingVertical: 10,
   },
-  backBtnText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  scroll: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-    paddingTop: 16,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#ffffff',
-    lineHeight: 28,
-    marginBottom: 4,
-  },
-  date: {
-    fontSize: 13,
-    color: '#6b7280',
-    fontWeight: '500',
-    marginBottom: 16,
-  },
-  badgeRow: {
+  editBtnText: { color: COLORS.primary, fontWeight: '700', fontSize: 13 },
+  withdrawBtn: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.3)',
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
-  badge: {
+  withdrawBtnText: { color: COLORS.danger, fontWeight: '700', fontSize: 13 },
+  reopenBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.warningSoft,
     borderWidth: 1,
-    marginRight: 8,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
+    borderColor: 'rgba(245,158,11,0.35)',
+    borderRadius: 10,
+    paddingVertical: 11,
+    marginBottom: 16,
   },
-  badgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-  priorityDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    marginRight: 5,
-  },
-
-  // Card
+  reopenBtnText: { color: COLORS.warning, fontWeight: '700', fontSize: 13 },
   card: {
-    backgroundColor: '#131929',
+    backgroundColor: COLORS.surface,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    marginBottom: 20,
+    borderColor: COLORS.border,
+    marginBottom: 18,
   },
-  separator: {
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    marginVertical: 10,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  detailLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  detailLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#6b7280',
-  },
-  detailValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#e5e7eb',
-    flex: 1,
-    textAlign: 'right',
-    marginLeft: 12,
-  },
-
+  separator: { height: 1, backgroundColor: COLORS.border, marginVertical: 10 },
+  detailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  detailLeft: { flexDirection: 'row', alignItems: 'center' },
+  detailLabel: { fontSize: 13, color: COLORS.textSecondary, fontWeight: '600' },
+  detailValue: { fontSize: 13, color: COLORS.textPrimary, fontWeight: '700', flex: 1, textAlign: 'right', marginLeft: 10 },
   sectionLabel: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#6b7280',
+    color: COLORS.textMuted,
     letterSpacing: 0.6,
     textTransform: 'uppercase',
-    marginBottom: 10,
+    marginBottom: 8,
   },
-  descText: {
-    fontSize: 14,
-    color: '#d1d5db',
-    lineHeight: 22,
-    fontWeight: '400',
+  descText: { fontSize: 14, color: '#d1d5db', lineHeight: 21 },
+  outcomeBox: {
+    marginTop: 12,
+    padding: 10,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.success,
+    borderRadius: 8,
   },
-
-  // Timeline
-  stepRow: {
-    flexDirection: 'row',
-    minHeight: 72,
-  },
-  stepLeft: {
-    alignItems: 'center',
-    marginRight: 14,
-  },
+  outcomeTitle: { color: COLORS.success, fontSize: 12, fontWeight: '700', marginBottom: 4 },
+  outcomeText: { color: COLORS.textPrimary, fontSize: 13 },
+  attachRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  attachName: { flex: 1, color: COLORS.textPrimary, fontSize: 13 },
+  mutedText: { color: COLORS.textMuted, fontSize: 13 },
+  stepRow: { flexDirection: 'row', minHeight: 56 },
+  stepLeft: { alignItems: 'center', marginRight: 12 },
   stepNode: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    borderWidth: 2,
-    borderColor: '#374151',
-    backgroundColor: '#0b0f19',
+    backgroundColor: COLORS.primary,
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 2,
   },
-  stepNodeDone: {
-    borderColor: '#6366f1',
-    backgroundColor: '#6366f1',
-  },
-  stepLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: '#1f2937',
-    marginTop: -1,
-    marginBottom: -1,
-  },
-  stepLineDone: {
-    backgroundColor: '#6366f1',
-  },
-  stepContent: {
-    flex: 1,
-    paddingBottom: 18,
-  },
-  stepTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#4b5563',
-  },
-  stepTitleDone: {
-    color: '#e5e7eb',
-  },
-  stepSubtitle: {
-    fontSize: 12,
-    color: '#6366f1',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  stepDesc: {
-    fontSize: 12,
-    color: '#4b5563',
-    marginTop: 4,
-    lineHeight: 17,
-  },
-
-  // Feedback Card
-  feedbackCard: {
-    borderColor: 'rgba(245,158,11,0.25)',
-    backgroundColor: '#111827',
-  },
-  feedbackHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 6,
-  },
-  feedbackTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  feedbackSub: {
-    fontSize: 13,
-    color: '#9ca3af',
-    marginBottom: 16,
-    lineHeight: 18,
-  },
-  starRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 12,
-    marginBottom: 16,
-  },
-  starBtn: {
-    padding: 4,
-  },
-  commentInput: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 10,
-    color: '#ffffff',
-    padding: 12,
-    fontSize: 13,
-    textAlignVertical: 'top',
-    minHeight: 70,
-    marginBottom: 14,
-  },
-  submitFeedbackBtn: {
-    backgroundColor: '#f59e0b',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 10,
-  },
-  submitFeedbackText: {
-    color: '#ffffff',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  submittedCommentBox: {
+  stepLine: { width: 2, flex: 1, backgroundColor: 'rgba(99,102,241,0.35)', marginVertical: 2 },
+  stepContent: { flex: 1, paddingBottom: 14 },
+  stepTitle: { fontSize: 13, fontWeight: '700', color: COLORS.textPrimary },
+  stepSubtitle: { fontSize: 11, color: COLORS.primary, marginTop: 2 },
+  stepDesc: { fontSize: 12, color: COLORS.textSecondary, marginTop: 4 },
+  msgBubble: {
     backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
     borderLeftWidth: 3,
-    borderLeftColor: '#f59e0b',
+    borderLeftColor: COLORS.adminAccent,
+  },
+  msgBubbleMine: { borderLeftColor: COLORS.primary },
+  msgHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  msgSender: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
+  msgTime: { fontSize: 10, color: COLORS.textMuted },
+  msgBody: { fontSize: 13, color: '#d1d5db' },
+  replyRow: { flexDirection: 'row', gap: 8, marginTop: 6, alignItems: 'flex-end' },
+  replyInput: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    color: COLORS.textPrimary,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    maxHeight: 90,
+  },
+  replyBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  feedbackCard: { borderColor: 'rgba(245,158,11,0.3)' },
+  feedbackTitle: { fontSize: 15, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 10 },
+  starRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 12 },
+  feedbackComment: { color: '#d1d5db', fontStyle: 'italic', textAlign: 'center' },
+  commentInput: {
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    color: COLORS.textPrimary,
+    padding: 10,
+    minHeight: 70,
+    textAlignVertical: 'top',
+    marginBottom: 12,
+  },
+  submitFeedbackBtn: { backgroundColor: COLORS.warning, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+  modalBox: { backgroundColor: COLORS.surfaceElevated, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 22, paddingBottom: 32 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: COLORS.textPrimary, marginBottom: 8 },
+  modalSub: { fontSize: 13, color: COLORS.textSecondary, marginBottom: 12 },
+  modalInput: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    color: COLORS.textPrimary,
     padding: 12,
-    borderRadius: 8,
-    marginTop: 4,
+    marginBottom: 12,
   },
-  submittedCommentText: {
-    color: '#d1d5db',
-    fontSize: 13,
-    fontStyle: 'italic',
-    lineHeight: 18,
-  },
-  btnDisabled: {
-    opacity: 0.6,
-  },
+  modalBtns: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  modalCancel: { flex: 1, height: 46, borderRadius: 10, backgroundColor: COLORS.surface, justifyContent: 'center', alignItems: 'center' },
+  modalConfirm: { flex: 1, height: 46, borderRadius: 10, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center' },
 });

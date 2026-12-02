@@ -1,55 +1,82 @@
+/**
+ * Secure Session Storage (expo-secure-store on Native, AsyncStorage fallback on Web)
+ */
+import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Force logout on app start (clear old data)
-export const forceClearAllData = async () => {
-  try {
-    await AsyncStorage.clear();
-  } catch (error) {
-    console.error('Clear all error:', error);
-  }
-};
+  const KEYS = {
+    ACCESS_TOKEN: 'instisolve_access_token',
+    REFRESH_TOKEN: 'instisolve_refresh_token',
+    USER: 'instisolve_user',
+  };
 
-// Save login data
-export const saveSession = async (token, studentId, name, email, institute, role = 'student', phone = '') => {
-  if (!token) {
-    throw new Error('Missing auth token');
-  }
-  await AsyncStorage.multiSet([
-    ['token',     token],
-    ['studentId', String(studentId || '')],
-    ['name',      name || ''],
-    ['email',     email || ''],
-    ['institute', institute || ''],
-    ['phone',     phone || ''],
-    ['role',      role || 'student'],
-  ]);
-};
+      async function setSecureItem(key, value) {
+        if (Platform.OS === 'web') {
+          await AsyncStorage.setItem(key, value);
+        } else {
+          await SecureStore.setItemAsync(key, value);
+        }
+    }
 
-// Get login data
-export const getSession = async () => {
-  try {
-    const token     = await AsyncStorage.getItem('token');
-    const studentId = await AsyncStorage.getItem('studentId');
-    const name      = await AsyncStorage.getItem('name');
-    const email     = await AsyncStorage.getItem('email');
-    const institute = await AsyncStorage.getItem('institute');
-    const phone     = await AsyncStorage.getItem('phone');
-    const role      = await AsyncStorage.getItem('role');   // ← only addition
+        async function getSecureItem(key) {
+          if (Platform.OS === 'web') {
+            return AsyncStorage.getItem(key);
+          }
+          return SecureStore.getItemAsync(key);
+        }
 
-    return { token, studentId, name, email, institute, phone, role: role || 'student' };
-  } catch (error) {
-    console.error('Get session error:', error);
-    return { token: null };
-  }
-};
+        async function deleteSecureItem(key) {
+          if (Platform.OS === 'web') {
+            await AsyncStorage.removeItem(key);
+          } else {
+            await SecureStore.deleteItemAsync(key);
+          }
+      }
 
-// Delete login data
-export const clearSession = async () => {
-  try {
-    await AsyncStorage.multiRemove([
-      'token', 'studentId', 'name', 'email', 'institute', 'phone', 'role',  // ← role added
-    ]);
-  } catch (error) {
-    console.error('Clear session error:', error);
-  }
-};
+        export async function saveSession({ accessToken, refreshToken, user }) {
+          if (!accessToken) throw new Error('Missing access token');
+          await setSecureItem(KEYS.ACCESS_TOKEN, accessToken);
+          if (refreshToken) {
+            await setSecureItem(KEYS.REFRESH_TOKEN, refreshToken);
+          }
+          if (user) {
+            await setSecureItem(KEYS.USER, JSON.stringify(user));
+          }
+        }
+
+        export async function updateStoredUser(user) {
+          if (user) {
+            await setSecureItem(KEYS.USER, JSON.stringify(user));
+          }
+        }
+
+        export async function getSession() {
+          try {
+    const [accessToken, refreshToken, userJson] = await Promise.all([
+                getSecureItem(KEYS.ACCESS_TOKEN),
+                getSecureItem(KEYS.REFRESH_TOKEN),
+                getSecureItem(KEYS.USER),
+              ]);
+            const user = userJson ? JSON.parse(userJson) : null;
+            return { accessToken, refreshToken, user };
+          } catch {
+            return { accessToken: null, refreshToken: null, user: null };
+          }
+      }
+
+      export async function getAccessToken() {
+        return getSecureItem(KEYS.ACCESS_TOKEN);
+      }
+
+      export async function getRefreshToken() {
+        return getSecureItem(KEYS.REFRESH_TOKEN);
+      }
+
+      export async function clearSession() {
+        await Promise.all([
+          deleteSecureItem(KEYS.ACCESS_TOKEN),
+          deleteSecureItem(KEYS.REFRESH_TOKEN),
+          deleteSecureItem(KEYS.USER),
+        ]);
+      }

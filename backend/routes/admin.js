@@ -1,348 +1,140 @@
+/**
+ * Admin & Department Head Routes (/api/v1/admin)
+ * Strict RBAC enforced on every endpoint below /login.
+ */
 const express = require('express');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const Complaint = require('../models/Complaint');
-const Admin = require('../models/Admin');
-const Feedback = require('../models/Feedback');
-const { verifyToken } = require('../middleware/auth');
-const pool = require('../config/db');
-require('dotenv').config();
+const { body, param } = require('express-validator');
+const authController = require('../controllers/authController');
+const adminController = require('../controllers/adminController');
+const metaController = require('../controllers/metaController');
+const { authenticate, authorizeRoles } = require('../middleware/auth');
+const { authLimiter } = require('../middleware/rateLimiter');
+const validate = require('../middleware/validate');
+const { COMPLAINT_STATUSES } = require('../utils/statusMachine');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'default_secret_change_this';
 
-function mapComplaint(row) {
-  if (!row) return row;
-  return {
-    _id: row.ComplaintID,
-    id: row.ComplaintID,
-    ComplaintID: row.ComplaintID,
-    title: row.Title,
-    Title: row.Title,
-    description: row.Description,
-    status: row.Status,
-    Status: row.Status,
-    studentName: row.StudentName,
-    category: row.CategoryName,
-    department: row.DepartmentName,
-    departmentId: row.DepartmentID,
-    createdAt: row.DateSubmitted,
-    DateSubmitted: row.DateSubmitted,
-  };
-}
+// Public admin portal login
+router.post(
+  '/login',
+  authLimiter,
+  [
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('password').notEmpty().withMessage('Password is required.'),
+  ],
+  validate,
+  authController.loginAdmin
+);
 
-async function ensureDefaultAdmin() {
-  const [rows] = await pool.query('SELECT AdminID FROM admin LIMIT 1');
-  if (rows.length > 0) return;
+// All subsequent routes require authenticated staff (admin, super_admin, department_head)
+router.use(authenticate, authorizeRoles('admin', 'super_admin', 'department_head'));
 
-  const hash = await bcrypt.hash('admin123', 10);
-  await pool.query(
-    `INSERT INTO admin (Name, Email, Password, Role) VALUES (?, ?, ?, ?)`,
-    ['System Admin', 'admin@instisolve.com', hash, 'admin']
-  );
-  console.log('Default admin account created: admin@instisolve.com / admin123');
-}
+router.get('/stats', adminController.getDashboardStats);
+router.get('/dashboard/stats', adminController.getDashboardStats);
 
-// POST /api/admin/login
-router.post('/login', async (req, res) => {
-  try {
-    await ensureDefaultAdmin();
+router.get('/complaints', adminController.listComplaints);
 
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ success: false, message: 'Email and password are required' });
+router.patch(
+  '/complaints/:id/status',
+  [
+    param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+    body('status')
+      .isIn(COMPLAINT_STATUSES)
+      .withMessage(`Status must be one of: ${COMPLAINT_STATUSES.join(', ')}`),
+    body('remarks').optional().trim().isLength({ max: 2000 }),
+    body('note').optional().trim().isLength({ max: 2000 }),
+    body('reason').optional().trim().isLength({ max: 2000 }),
+  ],
+  validate,
+  adminController.updateStatus
+);
+
+const forwardValidators = [
+  param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+  body().custom((val) => {
+    if (!val.departmentId && !val.department) {
+      throw new Error('Department ID or department name is required.');
     }
+    return true;
+  }),
+  body('remarks').optional().trim().isLength({ max: 2000 }),
+];
 
-    const normalizedEmail = email.toLowerCase().trim();
-    let admin = await Admin.findByEmail(normalizedEmail);
+router.put('/complaints/:id/assign', authorizeRoles('admin', 'super_admin'), forwardValidators, validate, adminController.forwardComplaint);
+router.patch('/complaints/:id/assign', authorizeRoles('admin', 'super_admin'), forwardValidators, validate, adminController.forwardComplaint);
+router.post('/complaints/:id/forward', authorizeRoles('admin', 'super_admin'), forwardValidators, validate, adminController.forwardComplaint);
 
-    // Legacy: admin stored in users table
-    if (!admin) {
-      const [users] = await pool.query(
-        'SELECT id, name, email, password_hash, institute, role FROM users WHERE email = ? AND role = ?',
-        [normalizedEmail, 'admin']
-      );
-      if (users.length > 0) {
-        const user = users[0];
-        const valid = await bcrypt.compare(password, user.password_hash);
-        if (!valid) {
-          return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
-        }
-        const token = jwt.sign(
-          { adminId: user.id, email: user.email, role: 'admin', userType: 'admin' },
-          JWT_SECRET,
-          { expiresIn: '7d' }
-        );
-        return res.status(200).json({
-          success: true,
-          message: 'Admin login successful',
-          token,
-          admin: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            institute: user.institute || 'All Institutes',
-            role: 'admin',
-          },
-        });
-      }
-      return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
-    }
+router.patch(
+  '/complaints/:id/deadline',
+  [
+    param('id').isInt({ min: 1 }).withMessage('Invalid complaint ID.'),
+    body('deadlineAt').isISO8601().withMessage('Valid ISO-8601 deadline date is required.'),
+  ],
+  validate,
+  adminController.setDeadline
+);
 
-    const isPasswordValid = await bcrypt.compare(password, admin.Password);
-    if (!isPasswordValid) {
-      return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
-    }
+// Department & Category management (Admin & Super Admin)
+router.post(
+  '/departments',
+  authorizeRoles('admin', 'super_admin'),
+  [
+    body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Department name is required.'),
+    body('code').trim().isLength({ min: 2, max: 20 }).withMessage('Department code is required.'),
+    body('contactEmail').trim().isEmail().withMessage('Valid contact email is required.').normalizeEmail(),
+  ],
+  validate,
+  metaController.createDepartment
+);
 
-    const token = jwt.sign(
-      {
-        adminId: admin.AdminID,
-        email: admin.Email,
-        role: 'admin',
-        userType: 'admin',
-      },
-      JWT_SECRET,
-      { expiresIn: '7d' }
-    );
+router.put(
+  '/departments/:id',
+  authorizeRoles('admin', 'super_admin'),
+  [param('id').isInt({ min: 1 }).withMessage('Invalid department ID.')],
+  validate,
+  metaController.updateDepartment
+);
 
-    return res.status(200).json({
-      success: true,
-      message: 'Admin login successful',
-      token,
-      admin: {
-        id: admin.AdminID,
-        name: admin.Name,
-        email: admin.Email,
-        institute: 'All Institutes',
-        role: 'admin',
-      },
-    });
-  } catch (error) {
-    console.error('Admin login error:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Admin login failed',
-      error: error.message,
-    });
-  }
-});
+router.post(
+  '/categories',
+  authorizeRoles('admin', 'super_admin'),
+  [body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Category name is required.')],
+  validate,
+  metaController.createCategory
+);
 
-// GET /api/admin/stats (alias for dashboard)
-router.get('/stats', verifyToken, async (req, res) => {
-  try {
-    const complaints = await Complaint.getAll();
-    const feedbackStats = await Feedback.getStats();
+// User, Staff & Audit management
+router.get('/users', authorizeRoles('admin', 'super_admin'), adminController.listUsers);
 
-    const stats = {
-      total: complaints.length,
-      pending: complaints.filter(c => c.Status === 'Pending').length,
-      inProgress: complaints.filter(c => c.Status === 'In Progress').length,
-      resolved: complaints.filter(c => c.Status === 'Resolved').length,
-      closed: complaints.filter(c => c.Status === 'Closed').length,
-      averageRating: feedbackStats.averageRating || 0,
-      totalFeedback: feedbackStats.totalFeedback || 0,
-    };
-    res.status(200).json({ success: true, stats });
-  } catch (error) {
-    console.error('Get stats error:', error.message);
-    res.status(500).json({ message: 'Failed to get stats', error: error.message });
-  }
-});
+router.post(
+  '/users',
+  authorizeRoles('super_admin'),
+  [
+    body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Name is required.'),
+    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('password').isLength({ min: 8 }).withMessage('Staff password must be at least 8 characters.'),
+    body('role').isIn(['admin', 'department_head']).withMessage('Role must be admin or department_head.'),
+  ],
+  validate,
+  adminController.createStaffUser
+);
 
-// ROUTE 1: GET ALL COMPLAINTS (for admin dashboard)
-router.get('/complaints', verifyToken, async (req, res) => {
-  try {
-    const complaints = (await Complaint.getAll()).map(mapComplaint);
-    
-    res.status(200).json({
-      message: 'All complaints retrieved',
-      success: true,
-      count: complaints.length,
-      complaints: complaints
-    });
-  } catch (error) {
-    console.error('Get complaints error:', error.message);
-    res.status(500).json({
-      message: 'Failed to retrieve complaints',
-      error: error.message
-    });
-  }
-});
+router.patch(
+  '/users/:id',
+  authorizeRoles('admin', 'super_admin'),
+  [param('id').isInt({ min: 1 }).withMessage('Invalid user ID.')],
+  validate,
+  adminController.updateUserStatus
+);
 
-// ROUTE 2: UPDATE COMPLAINT STATUS
-router.patch('/complaints/:id/status', verifyToken, async (req, res) => {
-  try {
-    const complaintId = req.params.id;
-    const { status } = req.body;
+router.post(
+  '/invites',
+  authorizeRoles('super_admin'),
+  [body('role').optional().isIn(['admin', 'department_head'])],
+  validate,
+  adminController.createInvite
+);
 
-    console.log('Received status update:', { complaintId, status });
-
-    if (!status) {
-      return res.status(400).json({
-        message: 'Status is required'
-      });
-    }
-
-    const validStatuses = ['Pending', 'In Progress', 'Resolved', 'Closed'];
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({
-        message: 'Invalid status. Must be: Pending, In Progress, Resolved, or Closed'
-      });
-    }
-
-    const result = await Complaint.updateStatus(complaintId, status);
-
-    if (!result) {
-      return res.status(404).json({
-        message: 'Complaint not found'
-      });
-    }
-
-    res.status(200).json({
-      message: 'Complaint status updated successfully',
-      success: true,
-      complaintId: parseInt(complaintId),
-      newStatus: status
-    });
-
-  } catch (error) {
-    console.error('Update status error:', error.message);
-    res.status(500).json({
-      message: 'Failed to update status',
-      error: error.message
-    });
-  }
-});
-
-// ROUTE 3: ASSIGN COMPLAINT TO DEPARTMENT (Supports both PUT and PATCH, ID and Name)
-const handleAssignComplaint = async (req, res) => {
-  try {
-    const complaintId = req.params.id;
-    const deptParam = req.body.departmentId || req.body.department;
-
-    console.log('Received assign request:', { complaintId, deptParam });
-
-    if (!deptParam) {
-      return res.status(400).json({
-        success: false,
-        message: 'Department ID or Name is required',
-      });
-    }
-
-    let finalDeptId = null;
-    let deptName = null;
-
-    // Check if numeric ID or name string
-    const parsedId = parseInt(deptParam);
-    if (!isNaN(parsedId) && String(parsedId) === String(deptParam).trim()) {
-      const [rows] = await pool.query('SELECT DepartmentID, DepartmentName FROM department WHERE DepartmentID = ?', [parsedId]);
-      if (rows.length > 0) {
-        finalDeptId = rows[0].DepartmentID;
-        deptName = rows[0].DepartmentName;
-      }
-    } else {
-      // Find matching department by name
-      const cleanName = String(deptParam).trim().toLowerCase();
-      const [rows] = await pool.query('SELECT DepartmentID, DepartmentName FROM department');
-      const found = rows.find(d => 
-        d.DepartmentName.toLowerCase() === cleanName ||
-        d.DepartmentName.toLowerCase().includes(cleanName) ||
-        cleanName.includes(d.DepartmentName.toLowerCase())
-      );
-      if (found) {
-        finalDeptId = found.DepartmentID;
-        deptName = found.DepartmentName;
-      }
-    }
-
-    if (!finalDeptId) {
-      return res.status(400).json({
-        success: false,
-        message: `Department "${deptParam}" not found.`,
-      });
-    }
-
-    const [result] = await pool.query(
-      'UPDATE complaint SET DepartmentID = ? WHERE ComplaintID = ?',
-      [finalDeptId, complaintId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Complaint not found',
-      });
-    }
-
-    res.status(200).json({
-      message: 'Complaint assigned successfully',
-      success: true,
-      complaintId: parseInt(complaintId),
-      departmentId: finalDeptId,
-      departmentName: deptName,
-    });
-
-  } catch (error) {
-    console.error('Assign error:', error.message);
-    res.status(500).json({
-      message: 'Failed to assign complaint',
-      error: error.message,
-    });
-  }
-};
-
-router.put('/complaints/:id/assign', verifyToken, handleAssignComplaint);
-router.patch('/complaints/:id/assign', verifyToken, handleAssignComplaint);
-
-// ROUTE 4: GET DASHBOARD STATS (Includes resolution rate, departments, feedback)
-router.get('/dashboard/stats', verifyToken, async (req, res) => {
-  try {
-    const complaints = await Complaint.getAll();
-    const feedbackStats = await Feedback.getStats();
-
-    // Department breakdown
-    const [departments] = await pool.query('SELECT DepartmentID, DepartmentName FROM department');
-    const deptBreakdown = departments.map(d => ({
-      departmentId: d.DepartmentID,
-      departmentName: d.DepartmentName,
-      count: complaints.filter(c => c.DepartmentID === d.DepartmentID).length,
-    }));
-
-    const total = complaints.length;
-    const pending = complaints.filter(c => c.Status === 'Pending').length;
-    const inProgress = complaints.filter(c => c.Status === 'In Progress').length;
-    const resolved = complaints.filter(c => c.Status === 'Resolved').length;
-    const closed = complaints.filter(c => c.Status === 'Closed').length;
-
-    const resolutionRate = total > 0 ? Math.round(((resolved + closed) / total) * 100) : 0;
-
-    const stats = {
-      total,
-      pending,
-      inProgress,
-      resolved,
-      closed,
-      resolutionRate,
-      feedback: feedbackStats,
-      departments: deptBreakdown,
-    };
-
-    res.status(200).json({
-      message: 'Dashboard stats retrieved',
-      success: true,
-      ...stats,
-      stats,
-    });
-
-  } catch (error) {
-    console.error('Get stats error:', error.message);
-    res.status(500).json({
-      message: 'Failed to get stats',
-      error: error.message,
-    });
-  }
-});
-
-
+router.get('/audit-logs', authorizeRoles('admin', 'super_admin'), adminController.listAuditLogs);
 
 module.exports = router;

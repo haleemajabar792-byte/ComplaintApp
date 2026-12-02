@@ -1,183 +1,389 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Picker } from '@react-native-picker/picker';
-import axios from 'axios';
 import React, { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  Switch,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_URL } from '../config/api';
+import { Ionicons } from '@expo/vector-icons';
+import { Picker } from '@react-native-picker/picker';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import apiClient, { extractErrorMessage } from '../services/apiClient';
+import { useAuth } from '../context/AuthContext';
+import { LoadingState, ErrorBanner } from '../components/StateViews';
+import { COLORS, INSTITUTES, PRIORITY_CONFIG } from '../theme/theme';
 
-const INSTITUTES = [
-  'Institute of Technology (IoT)',
-  'Business School (IBS)',
-  'Medical College (IMC)',
-  'Science Academy (ISA)',
-  'Arts & Design Center (IADC)',
-];
+const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
 
-export default function SubmitComplaintScreen() {
+export default function SubmitComplaintScreen({ navigation }) {
+  const { user } = useAuth();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [institute, setInstitute] = useState('');
+  const [institute, setInstitute] = useState(user?.institute || '');
+  const [priority, setPriority] = useState('Medium');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    fetchInitialData();
-  }, []);
-
-  const fetchInitialData = async () => {
+  const loadMetadata = async () => {
+    setLoading(true);
+    setErrorMsg('');
     try {
-      const token = await AsyncStorage.getItem('token');
-      const config = { headers: { Authorization: `Bearer ${token}` } };
-
       const [catRes, deptRes] = await Promise.all([
-        axios.get(`${API_URL}/api/categories`, config),
-        axios.get(`${API_URL}/api/departments`, config),
+        apiClient.get('/categories'),
+        apiClient.get('/departments'),
       ]);
-
-      setCategories(catRes.data.categories || catRes.data || []);
-      setDepartments(deptRes.data.departments || deptRes.data || []);
-    } catch (error) {
-      console.error("Error fetching data:", error);
-      // Offline mock
-      setCategories([
-        { CategoryID: 1, CategoryName: 'Facilities' },
-        { CategoryID: 2, CategoryName: 'IT' },
-        { CategoryID: 3, CategoryName: 'Finance' },
-        { CategoryID: 4, CategoryName: 'Academic' },
-        { CategoryID: 5, CategoryName: 'Hostel' },
-      ]);
-      setDepartments([
-        { DepartmentID: 1, DepartmentName: 'Facilities Dept' },
-        { DepartmentID: 2, DepartmentName: 'IT Department' },
-        { DepartmentID: 3, DepartmentName: 'Finance Office' },
-        { DepartmentID: 4, DepartmentName: 'Academic Affairs' },
-        { DepartmentID: 5, DepartmentName: 'Hostel Management' },
-      ]);
+      setCategories(catRes.data?.categories || []);
+      setDepartments(deptRes.data?.departments || []);
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err, 'Failed to load categories and departments.'));
     } finally {
       setLoading(false);
     }
   };
 
-const handleSubmit = async () => {
-  if (!title.trim() || !description.trim() || !categoryId || !departmentId || !institute) {
-    Alert.alert('Incomplete Form', 'Please fill all required fields.');
-    return;
-  }
+  useEffect(() => {
+    loadMetadata();
+  }, []);
 
-  setSubmitting(true);
+  const pickImage = async () => {
+    if (attachments.length >= 5) {
+      Alert.alert('Limit Reached', 'Maximum 5 attachments allowed.');
+      return;
+    }
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission Needed', 'Please allow photo library access to attach images.');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+    });
+    if (!res.canceled && res.assets?.length) {
+      const asset = res.assets[0];
+      const name = asset.fileName || `photo_${Date.now()}.jpg`;
+      setAttachments((prev) => [
+        ...prev,
+        { uri: asset.uri, name, type: asset.mimeType || 'image/jpeg' },
+      ]);
+    }
+  };
 
-  try {
-    const token = await AsyncStorage.getItem('token');
-    const studentId = await AsyncStorage.getItem('studentId');   // ← Yeh line add karni hai
+  const pickPdf = async () => {
+    if (attachments.length >= 5) {
+      Alert.alert('Limit Reached', 'Maximum 5 attachments allowed.');
+      return;
+    }
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'image/*'],
+      copyToCacheDirectory: true,
+    });
+    if (!res.canceled && res.assets?.length) {
+      const asset = res.assets[0];
+      setAttachments((prev) => [
+        ...prev,
+        { uri: asset.uri, name: asset.name, type: asset.mimeType || 'application/pdf' },
+      ]);
+    }
+  };
 
-    if (!studentId) {
-      Alert.alert('Error', 'Student ID not found. Please login again.');
+  const removeAttachment = (index) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleSubmit = async () => {
+    if (title.trim().length < 5) {
+      setErrorMsg('Complaint title must be at least 5 characters.');
+      return;
+    }
+    if (description.trim().length < 10) {
+      setErrorMsg('Please provide at least 10 characters in the description.');
+      return;
+    }
+    if (!categoryId) {
+      setErrorMsg('Please select a category.');
       return;
     }
 
-    await axios.post(`${API_URL}/api/complaints`, {
-      title: title.trim(),
-      description: description.trim(),
-      categoryId: parseInt(categoryId),
-      departmentId: parseInt(departmentId),
-      institute: institute,
-      studentId: parseInt(studentId),
-    }, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
+    setSubmitting(true);
+    setErrorMsg('');
 
-    Alert.alert('✅ Success!', 'Complaint submitted successfully!');
-    
-    setTitle(''); 
-    setDescription(''); 
-    setCategoryId(''); 
-    setDepartmentId('');
-    setInstitute('');
-  } catch (error) {
-    Alert.alert('Error', error.response?.data?.message || 'Failed to submit complaint');
-  } finally {
-    setSubmitting(false);
-  }
-};
+    try {
+      const formData = new FormData();
+      formData.append('title', title.trim());
+      formData.append('description', description.trim());
+      formData.append('categoryId', String(categoryId));
+      if (departmentId) formData.append('departmentId', String(departmentId));
+      if (institute) formData.append('institute', institute);
+      formData.append('priority', priority);
+      formData.append('isAnonymous', isAnonymous ? 'true' : 'false');
+
+      attachments.forEach((file) => {
+        formData.append('attachments', {
+          uri: file.uri,
+          name: file.name,
+          type: file.type,
+        });
+      });
+
+      const res = await apiClient.post('/complaints', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 20000,
+      });
+
+      const created = res.data?.complaint;
+      setTitle('');
+      setDescription('');
+      setCategoryId('');
+      setDepartmentId('');
+      setPriority('Medium');
+      setIsAnonymous(false);
+      setAttachments([]);
+
+      Alert.alert(
+        'Complaint Submitted',
+        `Ticket ${created?.ticketNumber || ''} has been logged successfully.`,
+        [
+          {
+            text: 'View Ticket',
+            onPress: () => navigation.navigate('ComplaintDetail', { complaintId: created?.id, complaint: created }),
+          },
+          { text: 'OK' },
+        ]
+      );
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err, 'Failed to submit complaint.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#6366f1" />
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <LoadingState message="Loading complaint form..." />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>Submit New Complaint</Text>
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Text style={styles.title}>Submit New Complaint</Text>
+          <Text style={styles.subtitle}>Provide clear details so administration can route and resolve quickly.</Text>
 
-        <Text style={styles.label}>Title *</Text>
-        <TextInput style={styles.input} placeholder="Enter complaint title" value={title} onChangeText={setTitle} placeholderTextColor="#6b7280" />
+          <ErrorBanner message={errorMsg} onRetry={categories.length === 0 ? loadMetadata : undefined} />
 
-        <Text style={styles.label}>Description *</Text>
-        <TextInput style={[styles.input, styles.textArea]} placeholder="Describe your issue..." value={description} onChangeText={setDescription} multiline placeholderTextColor="#6b7280" />
+          <Text style={styles.label}>Title *</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Brief summary of the issue (min 5 chars)"
+            placeholderTextColor={COLORS.placeholder}
+            value={title}
+            onChangeText={setTitle}
+            editable={!submitting}
+          />
 
-        <Text style={styles.label}>Institute *</Text>
-        <View style={styles.pickerContainer}>
-          <Picker selectedValue={institute} onValueChange={setInstitute}>
-            <Picker.Item label="Select Institute" value="" />
-            {INSTITUTES.map((inst, i) => <Picker.Item key={i} label={inst} value={inst} />)}
-          </Picker>
-        </View>
+          <Text style={styles.label}>Description *</Text>
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            placeholder="Describe what happened, location/room number, and impact..."
+            placeholderTextColor={COLORS.placeholder}
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            editable={!submitting}
+          />
 
-        <Text style={styles.label}>Category *</Text>
-        <View style={styles.pickerContainer}>
-          <Picker selectedValue={categoryId} onValueChange={setCategoryId}>
-            <Picker.Item label="Select Category" value="" />
-            {categories.map((cat) => (
-              <Picker.Item key={cat.CategoryID} label={cat.CategoryName} value={cat.CategoryID.toString()} />
-            ))}
-          </Picker>
-        </View>
+          <Text style={styles.label}>Priority *</Text>
+          <View style={styles.priorityRow}>
+            {PRIORITIES.map((p) => {
+              const active = priority === p;
+              const pColor = PRIORITY_CONFIG[p].color;
+              return (
+                <TouchableOpacity
+                  key={p}
+                  style={[styles.priorityChip, active && { backgroundColor: pColor + '22', borderColor: pColor }]}
+                  onPress={() => setPriority(p)}
+                  disabled={submitting}
+                >
+                  <Text style={[styles.priorityText, active && { color: pColor }]}>{p}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
-        <Text style={styles.label}>Department *</Text>
-        <View style={styles.pickerContainer}>
-          <Picker selectedValue={departmentId} onValueChange={setDepartmentId}>
-            <Picker.Item label="Select Department" value="" />
-            {departments.map((dept) => (
-              <Picker.Item key={dept.DepartmentID} label={dept.DepartmentName} value={dept.DepartmentID.toString()} />
-            ))}
-          </Picker>
-        </View>
+          <Text style={styles.label}>Category *</Text>
+          <View style={styles.pickerContainer}>
+            <Picker selectedValue={categoryId} onValueChange={setCategoryId} style={styles.picker} dropdownIconColor={COLORS.textSecondary}>
+              <Picker.Item label="Select category..." value="" color={COLORS.textMuted} />
+              {categories.map((cat) => (
+                <Picker.Item key={cat.id} label={cat.name} value={String(cat.id)} color="#111827" />
+              ))}
+            </Picker>
+          </View>
 
-        <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit} disabled={submitting}>
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitBtnText}>Submit Complaint</Text>}
-        </TouchableOpacity>
-      </ScrollView>
+          <Text style={styles.label}>Target Department (Optional)</Text>
+          <View style={styles.pickerContainer}>
+            <Picker selectedValue={departmentId} onValueChange={setDepartmentId} style={styles.picker} dropdownIconColor={COLORS.textSecondary}>
+              <Picker.Item label="Auto-route by category / Admin triage" value="" color={COLORS.textMuted} />
+              {departments.map((dept) => (
+                <Picker.Item key={dept.id} label={dept.name} value={String(dept.id)} color="#111827" />
+              ))}
+            </Picker>
+          </View>
+
+          <Text style={styles.label}>Campus / Institute</Text>
+          <View style={styles.pickerContainer}>
+            <Picker selectedValue={institute} onValueChange={setInstitute} style={styles.picker} dropdownIconColor={COLORS.textSecondary}>
+              <Picker.Item label="Select institute..." value="" color={COLORS.textMuted} />
+              {INSTITUTES.map((inst) => (
+                <Picker.Item key={inst} label={inst} value={inst} color="#111827" />
+              ))}
+            </Picker>
+          </View>
+
+          <Text style={styles.label}>Evidence Attachments (Images / PDF, max 5)</Text>
+          <View style={styles.attachBtnRow}>
+            <TouchableOpacity style={styles.attachBtn} onPress={pickImage} disabled={submitting}>
+              <Ionicons name="image-outline" size={18} color={COLORS.primary} />
+              <Text style={styles.attachBtnText}>Add Photo</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.attachBtn} onPress={pickPdf} disabled={submitting}>
+              <Ionicons name="document-attach-outline" size={18} color={COLORS.primary} />
+              <Text style={styles.attachBtnText}>Add PDF/File</Text>
+            </TouchableOpacity>
+          </View>
+
+          {attachments.map((file, idx) => (
+            <View key={`${file.name}-${idx}`} style={styles.fileChip}>
+              <Ionicons name={file.type?.includes('pdf') ? 'document-text-outline' : 'image-outline'} size={16} color={COLORS.textSecondary} />
+              <Text style={styles.fileChipName} numberOfLines={1}>{file.name}</Text>
+              <TouchableOpacity onPress={() => removeAttachment(idx)}>
+                <Ionicons name="close-circle" size={18} color={COLORS.danger} />
+              </TouchableOpacity>
+            </View>
+          ))}
+
+          <View style={styles.anonRow}>
+            <View style={{ flex: 1, marginRight: 12 }}>
+              <Text style={styles.anonTitle}>Submit Anonymously</Text>
+              <Text style={styles.anonSub}>Hide your name & roll number from department/admin reviewers</Text>
+            </View>
+            <Switch
+              value={isAnonymous}
+              onValueChange={setIsAnonymous}
+              trackColor={{ false: '#1f2937', true: COLORS.primarySoft }}
+              thumbColor={isAnonymous ? COLORS.primary : COLORS.textMuted}
+            />
+          </View>
+
+          <TouchableOpacity style={[styles.submitBtn, submitting && styles.disabled]} onPress={handleSubmit} disabled={submitting}>
+            {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitBtnText}>Submit Complaint</Text>}
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0b0f19' },
+  safe: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { padding: 20, paddingBottom: 40 },
-  title: { fontSize: 24, fontWeight: 'bold', color: '#fff', marginBottom: 20, textAlign: 'center' },
-  label: { color: '#9ca3af', fontSize: 14, fontWeight: '600', marginTop: 12, marginBottom: 5 },
-  input: { backgroundColor: '#1f2937', color: '#fff', padding: 12, borderRadius: 8, marginBottom: 12, borderWidth: 1, borderColor: '#374151' },
-  textArea: { height: 100, textAlignVertical: 'top' },
-  pickerContainer: { backgroundColor: '#1f2937', borderRadius: 8, marginBottom: 12, borderWidth: 1, borderColor: '#374151' },
-  submitBtn: { backgroundColor: '#6366f1', padding: 15, borderRadius: 8, alignItems: 'center', marginTop: 20 },
-  submitBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0b0f19' },
+  title: { fontSize: 22, fontWeight: '800', color: COLORS.textPrimary },
+  subtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 4, marginBottom: 18 },
+  label: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 10, marginBottom: 6 },
+  input: {
+    backgroundColor: COLORS.surface,
+    color: COLORS.textPrimary,
+    padding: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  textArea: { minHeight: 100, textAlignVertical: 'top' },
+  priorityRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  priorityChip: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+  },
+  priorityText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  pickerContainer: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
+  },
+  picker: { color: COLORS.textPrimary },
+  attachBtnRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
+  attachBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.35)',
+    borderRadius: 10,
+    paddingVertical: 11,
+  },
+  attachBtnText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  fileChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+  },
+  fileChipName: { flex: 1, color: COLORS.textPrimary, fontSize: 12 },
+  anonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 14,
+    marginTop: 12,
+  },
+  anonTitle: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700' },
+  anonSub: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  submitBtn: {
+    backgroundColor: COLORS.primary,
+    padding: 15,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 20,
+  },
+  disabled: { opacity: 0.6 },
+  submitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 });

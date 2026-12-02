@@ -1,0 +1,134 @@
+ROLE
+You are a senior full-stack engineer and code auditor. You are working on an existing "Student Complaint Management System" that was generated mostly with AI tools (Cursor/Antigravity) and has many flaws. Your job is to AUDIT the whole project, document every weakness, then FIX and upgrade it into a stable, secure, demo-ready application for a university practical/viva presentation.
+
+TECH STACK (do not change it unless a part is unfixable)
+- Mobile app: React Native with Expo (tested using Expo Go)
+- Backend: Node.js + Express REST API
+- Database: MySQL (managed through MySQL Workbench)
+- Hosting: GoDaddy (cPanel "Setup Node.js App" / Passenger, remote MySQL)
+- Roles: Student, Admin (optionally Department Head/Staff)
+
+WORKING RULES
+1. Do NOT start coding immediately. First scan the entire codebase (frontend, backend, DB schema, config, package.json files) and produce AUDIT_REPORT.md.
+2. Work in phases. After each phase, summarize what changed, list the files touched, and tell me how to test it. Do not skip phases.
+3. Never delete working features. Refactor and improve them.
+4. Never hardcode secrets, IPs, passwords, or API URLs. Use .env files and provide .env.example.
+5. Use consistent folder structure, async/await, try/catch, and meaningful comments.
+6. If something is ambiguous, choose the most sensible option, note the assumption in the report, and continue.
+
+=====================================
+PHASE 0: FULL AUDIT (read-only)
+=====================================
+Check and report on every item below as: WORKING / PARTIAL / BROKEN / MISSING, with file names and line references.
+
+A. Authentication and accounts
+- Is there a proper Student sign-up (name, roll number/registration no., email, phone, department, program/semester, password, confirm password)?
+- Is there a proper Admin sign-up/creation (admin should NOT be self-registrable by the public; use a seeded super admin, an invite code, or admin-created accounts)?
+- Login for both roles, logout, forgot/reset password, change password, email verification (or OTP).
+- Password hashing (bcrypt), JWT access token + refresh token, token expiry, session persistence in the app (expo-secure-store, not plain AsyncStorage).
+- Role-based access control on every API route, not only hidden screens in the UI.
+- Duplicate email/roll number handling, account lock after repeated failed logins, inactive/blocked users.
+
+B. Complaint workflow
+- Create complaint: title, description, category, target department, priority, attachments (image/PDF), anonymous option (optional).
+- Complaint queue (FIFO by default with priority ordering), unique complaint/ticket number (e.g. CMP-2026-0001).
+- Status lifecycle: Submitted -> Pending -> In Progress -> Forwarded to Department -> Resolved -> Closed / Rejected / Reopened.
+- Admin can: view all complaints, filter/search/sort/paginate, assign, change status, add remarks/responses, forward to a department, set a resolution deadline, close or reject with a reason.
+- Every status change and response must be saved with timestamp and the actor (who did it).
+- Student can: see own complaints, see live status, see admin responses/updates, edit or withdraw while still Pending, reopen if unsatisfied, and give feedback/rating after resolution.
+
+C. History and tracking
+- Complaint history/timeline (full audit trail of status changes and responses).
+- Student "My Complaints" history with filters (status, date, category).
+- Admin history of resolved/closed complaints and per-admin activity log.
+
+D. Department routing
+- Departments table (Academics, Examination, Accounts/Fee, Hostel, Library, Transport, IT, Administration, etc.), department head/contact email.
+- Forwarding a complaint to a department sends an email/notification and records it in history.
+- Department response is attached back to the complaint.
+
+E. Notifications
+- In-app notifications list (read/unread) and push notifications through expo-notifications.
+- Email notifications (Nodemailer) for: registration, password reset, complaint submitted, status updated, department forwarded, resolved.
+
+F. Database (MySQL)
+- Review the schema: normalization, primary/foreign keys, indexes, ON DELETE rules, ENUM/lookup tables for status/category/priority, created_at/updated_at, soft delete, character set utf8mb4.
+- Check for missing tables: users, roles, departments, categories, complaints, complaint_responses, complaint_history/status_logs, attachments, notifications, refresh_tokens, password_resets, feedback, audit_logs.
+- Check queries for SQL injection (must use parameterized queries or an ORM), N+1 queries, missing pagination, and connection pooling (mysql2 pool).
+- Provide migration scripts and a seed script (roles, departments, categories, 1 super admin, 5 demo students, 20 demo complaints in varied statuses).
+
+G. Backend/API quality
+- Input validation (express-validator or Joi) on every endpoint, a centralized error handler, consistent JSON response format, correct HTTP status codes.
+- Security: helmet, CORS whitelist, rate limiting, file upload limits and type checks (multer), XSS sanitization, no sensitive data in responses/logs, HTTPS only in production.
+- API versioning (/api/v1), health-check endpoint, logging (morgan/winston), Swagger or Postman collection.
+
+H. Frontend/UX (Expo)
+- Screens: Splash, Onboarding (optional), Login, Student Sign-up, Forgot Password, Student Dashboard, New Complaint, My Complaints, Complaint Detail with timeline, Notifications, Profile/Edit Profile, Admin Dashboard (stats), Complaint Queue, Complaint Detail/Manage, Departments, Reports, Settings.
+- Navigation guards by role, loading states, empty states, error states, pull-to-refresh, pagination/infinite scroll, form validation with clear messages, keyboard-safe forms, offline/no-network handling, dark mode (optional).
+- Centralized API client (axios) with interceptors for token attach, auto-refresh, and 401 logout.
+- State management done properly (Context/Redux/Zustand), no duplicated logic, no unused/dead code, no console.log leftovers, no crashes on null/undefined data.
+
+I. Deployment problems to check (GoDaddy + Expo Go)
+- API base URL: the app must not use localhost/127.0.0.1. Use an environment-based URL (EXPO_PUBLIC_API_URL) with separate dev (LAN IP) and production (https domain) values.
+- GoDaddy cPanel Node.js: correct app root, startup file (app.js/server.js), use process.env.PORT, Passenger compatibility, npm install on the server, environment variables set in cPanel, no nodemon in production, CORS for Expo.
+- MySQL on GoDaddy: remote MySQL access, whitelisted IP, correct host/user/DB name/port, SSL if required, connection pool limits, timezone setting.
+- Expo Go limitations: avoid libraries that need custom native code; flag anything that will not work in Expo Go; verify expo-notifications behavior in Expo Go; confirm Android cleartext/HTTP issues and prefer HTTPS.
+- Confirm package versions are compatible with the installed Expo SDK (run expo-doctor / npx expo install --check).
+
+J. Code health
+- Duplicate files, broken imports, unused dependencies, mismatched route names between frontend and backend, outdated packages, missing error boundaries, hardcoded strings, inconsistent naming, missing README.
+
+OUTPUT OF PHASE 0: AUDIT_REPORT.md containing (1) a summary table of every item above with status, (2) a prioritized issue list (Critical / High / Medium / Low), (3) the proposed fix plan. Then STOP and wait for my "proceed" unless I have already said to continue automatically.
+
+=====================================
+PHASE 1: DATABASE REDESIGN
+=====================================
+- Write a clean final schema.sql with all tables, FKs, indexes, and constraints, plus migrations and seed.sql (compatible with MySQL Workbench import).
+- Provide an ER diagram description (or Mermaid ER code) for my practical file.
+- Keep existing data safe: write a migration plan, not a destructive reset.
+
+=====================================
+PHASE 2: BACKEND REBUILD/FIX
+=====================================
+- Structure: routes / controllers / services / models / middleware / utils / config.
+- Implement full auth (student signup, login, admin login, refresh, logout, forgot/reset password, change password) with RBAC middleware.
+- Implement complaint CRUD, queue logic, status workflow with allowed transitions only (e.g. cannot go from Closed to Pending without Reopen), responses, forwarding, history logging, feedback, notifications, file upload, dashboard statistics endpoints (counts by status, category, department, average resolution time, monthly trend).
+- Add search, filter, sort, and pagination on all list endpoints.
+- Add validation, error handling, rate limiting, helmet, logging.
+- Add basic automated tests (Jest + Supertest) for auth and complaint endpoints.
+
+=====================================
+PHASE 3: EXPO APP FIX AND UPGRADE
+=====================================
+- Implement every missing screen and flow listed in section H.
+- Fix all navigation, form, and state problems; remove dead code.
+- Student flow: sign up -> verify -> login -> submit complaint -> track timeline -> receive updates -> reopen/give feedback.
+- Admin flow: login -> dashboard stats -> queue -> open complaint -> add response/status -> forward to department -> resolve/close -> view history/reports.
+- Add a consistent, clean, professional UI theme (colors, typography, spacing, reusable components, status badges with colors, icons).
+
+=====================================
+PHASE 4: DEPLOYMENT READINESS
+=====================================
+- Create step-by-step DEPLOYMENT.md for: GoDaddy cPanel Node.js app setup, remote MySQL setup, environment variables, running migrations/seed, testing endpoints with Postman, pointing the Expo app at the live URL, and running the app through Expo Go.
+- Add a troubleshooting section for the most common errors: Network request failed, 502/503 on Passenger, ECONNREFUSED to MySQL, CORS errors, token expired loops, image upload failing, Expo Go not connecting.
+
+=====================================
+PHASE 5: DEMO AND PRACTICAL DOCUMENTATION
+=====================================
+- README.md with features, tech stack, architecture diagram (Mermaid), setup steps, and demo credentials.
+- DEMO_SCRIPT.md: a 10-minute presentation flow showing student and admin journeys.
+- Provide: use-case list, DFD level 0/1 description, API list table, and a test-case table (test ID, input, expected, result) for my practical file.
+- List suggested viva questions with answers about the system design.
+
+=====================================
+DEFINITION OF DONE
+=====================================
+- No crashes on any screen; every button does something meaningful.
+- Student and admin can sign up/log in properly with role separation.
+- Complete history/timeline visible to both student and admin.
+- Complaint can travel the full lifecycle and be forwarded to a department with email.
+- App runs in Expo Go against the GoDaddy-hosted API and MySQL database.
+- Seed data lets me demo instantly.
+- All documentation files are generated.
+
+START NOW with PHASE 0 and produce AUDIT_REPORT.md.
