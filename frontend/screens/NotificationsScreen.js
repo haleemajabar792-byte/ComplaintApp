@@ -77,9 +77,12 @@ export default function NotificationsScreen({ navigation }) {
       if (user?.role === 'student') {
         navigation.navigate('ComplaintDetail', { complaintId: item.complaint_id });
       } else {
-        navigation.navigate('Complaints', {
-          screen: 'ComplaintDetailAdmin',
-          params: { complaintId: item.complaint_id },
+        navigation.navigate('AdminTabs', {
+          screen: 'Complaints',
+          params: {
+            screen: 'ComplaintDetailAdmin',
+            params: { complaintId: item.complaint_id },
+          },
         });
       }
     }

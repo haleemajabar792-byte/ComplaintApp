@@ -145,6 +145,7 @@ export default function SubmitComplaintScreen({ navigation }) {
 
       const res = await apiClient.post('/complaints', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        transformRequest: (data) => data,
         timeout: 20000,
       });
 

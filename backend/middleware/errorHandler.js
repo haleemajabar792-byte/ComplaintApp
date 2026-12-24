@@ -29,6 +29,11 @@ function errorHandler(err, req, res, next) {
     } else {
       message = err.message;
     }
+  } else if (
+    ['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'PROTOCOL_CONNECTION_LOST', 'ER_ACCESS_DENIED_ERROR'].includes(err.code)
+  ) {
+    statusCode = 503;
+    message = 'Database service is unavailable. Verify MySQL is running and backend/.env credentials are valid.';
   } else if (err.code === 'ER_DUP_ENTRY') {
     statusCode = 409;
     message = 'A record with these unique details already exists.';
