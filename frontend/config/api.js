@@ -1,23 +1,36 @@
-import { Platform } from 'react-native';
-
 /**
  * Environment-Driven API Base URL
- * Uses EXPO_PUBLIC_API_URL from `.env` (inlined by Expo SDK 54 CLI).
+ * Reads ONLY process.env.EXPO_PUBLIC_API_URL (inlined by Expo SDK 54 CLI).
+ * Supports both `http://<IP>:5000` and `http://<IP>:5000/api/v1`.
  */
-function resolveApiUrl() {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (envUrl && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, '');
+function normalizeBaseUrls() {
+  const raw = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) {
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.warn(
+        '[API] EXPO_PUBLIC_API_URL is not set in frontend/.env. Set EXPO_PUBLIC_API_URL=http://<LAPTOP_LAN_IP>:5000/api/v1 and restart with `npx expo start -c`.'
+      );
+    }
+    return { originUrl: '', baseUrl: '/api/v1', configured: false };
   }
 
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.hostname) {
-    return `http://${window.location.hostname}:5000`;
+  if (raw.endsWith('/api/v1')) {
+    return {
+      originUrl: raw.slice(0, -'/api/v1'.length),
+      baseUrl: raw,
+      configured: true,
+    };
   }
 
-  // Fallback notice for local emulator only if EXPO_PUBLIC_API_URL is omitted
-  return Platform.OS === 'android' ? 'http://10.0.2.2:5000' : 'http://localhost:5000';
+  return {
+    originUrl: raw,
+    baseUrl: `${raw}/api/v1`,
+    configured: true,
+  };
 }
 
-export const API_URL = resolveApiUrl();
-export const API_BASE_URL = `${API_URL}/api/v1`;
-export const IS_CONFIGURED = Boolean(process.env.EXPO_PUBLIC_API_URL);
+const { originUrl, baseUrl, configured } = normalizeBaseUrls();
+
+export const API_URL = originUrl;
+export const API_BASE_URL = baseUrl;
+export const IS_CONFIGURED = configured;

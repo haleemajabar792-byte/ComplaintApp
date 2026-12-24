@@ -14,7 +14,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
-import { extractErrorMessage } from '../services/apiClient';
+import apiClient, { extractErrorMessage } from '../services/apiClient';
+import { API_BASE_URL } from '../config/api';
 import { ErrorBanner } from '../components/StateViews';
 import { COLORS } from '../theme/theme';
 
@@ -26,6 +27,27 @@ export default function LoginScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [focusedField, setFocusedField] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [serverStatus, setServerStatus] = useState(null);
+  const [checkingServer, setCheckingServer] = useState(false);
+
+  const handleServerCheck = async () => {
+    setCheckingServer(true);
+    const url = `${API_BASE_URL}/health`;
+    try {
+      const res = await apiClient.get('/health');
+      setServerStatus({
+        ok: true,
+        text: `OK (${url}) — status: ${res.data?.status || 'ok'}, db: ${res.data?.db || res.data?.database || 'connected'}`,
+      });
+    } catch (error) {
+      setServerStatus({
+        ok: false,
+        text: `FAIL (${url}) — ${extractErrorMessage(error)}`,
+      });
+    } finally {
+      setCheckingServer(false);
+    }
+  };
 
   const handleLogin = async () => {
     const cleanedEmail = email.toLowerCase().trim();
@@ -145,6 +167,30 @@ export default function LoginScreen({ navigation }) {
             <Ionicons name="shield-outline" size={14} color={COLORS.adminAccent} />
             <Text style={styles.adminLinkText}>Admin / Dept Head? Sign in here</Text>
           </TouchableOpacity>
+
+          {typeof __DEV__ !== 'undefined' && __DEV__ && (
+            <View style={styles.serverCheckWrap}>
+              <TouchableOpacity
+                style={styles.serverCheckBtn}
+                onPress={handleServerCheck}
+                disabled={checkingServer}
+              >
+                {checkingServer ? (
+                  <ActivityIndicator size="small" color={COLORS.textSecondary} />
+                ) : (
+                  <>
+                    <Ionicons name="pulse-outline" size={14} color={COLORS.textSecondary} />
+                    <Text style={styles.serverCheckBtnText}>Server Check (DEV)</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              {serverStatus && (
+                <Text style={[styles.serverCheckResult, { color: serverStatus.ok ? COLORS.success : '#fca5a5' }]}>
+                  {serverStatus.text}
+                </Text>
+              )}
+            </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -212,4 +258,18 @@ const styles = StyleSheet.create({
   registerTextBold: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
   adminLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 },
   adminLinkText: { color: COLORS.adminAccent, fontSize: 13, fontWeight: '600' },
+  serverCheckWrap: { marginTop: 20, alignItems: 'center' },
+  serverCheckBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  serverCheckBtnText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  serverCheckResult: { fontSize: 11, textAlign: 'center', marginTop: 8, lineHeight: 16 },
 });

@@ -94,17 +94,12 @@ const pool = {
 };
 
 /**
- * Verifies database reachability without altering schema at runtime.
+ * Verifies database reachability with a real SELECT 1 query.
  * @returns {Promise<boolean>}
  */
 async function checkConnection() {
-  const conn = await pool.getConnection();
-  try {
-    await conn.ping();
-    return true;
-  } finally {
-    conn.release();
-  }
+  await pool.query('SELECT 1 AS ok');
+  return true;
 }
 
 module.exports = pool;

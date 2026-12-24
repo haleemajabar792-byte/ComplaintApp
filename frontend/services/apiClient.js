@@ -12,7 +12,7 @@ import {
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 12000,
+  timeout: 15000,
   headers: {
     Accept: 'application/json',
   },
@@ -41,6 +41,10 @@ apiClient.interceptors.request.use(
     if (token) {
       config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      const fullUrl = `${config.baseURL || ''}${config.url || ''}`;
+      console.log(`[API] ${(config.method || 'GET').toUpperCase()} ${fullUrl}`);
     }
     return config;
   },
@@ -121,10 +125,22 @@ apiClient.interceptors.response.use(
 
 export function extractErrorMessage(error, fallback = 'Something went wrong. Please try again.') {
   if (!error) return fallback;
-  if (error.response?.data?.message) return error.response.data.message;
-  if (error.message === 'Network Error' || error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED') {
-    return `Unable to reach server (${API_URL}). Check your internet/Wi-Fi connection and EXPO_PUBLIC_API_URL.`;
+  const targetUrl = error.config ? `${error.config.baseURL || ''}${error.config.url || ''}` : API_BASE_URL;
+
+  if (error.response) {
+    const status = error.response.status;
+    const serverMsg = error.response.data?.message;
+    return serverMsg ? `${serverMsg} (HTTP ${status})` : `Server error (HTTP ${status}) at ${targetUrl}.`;
   }
+
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || /timeout/i.test(error.message || '')) {
+    return `Request timed out after 15s calling ${targetUrl}. Check that the backend is running and port 5000 is allowed in Windows Firewall.`;
+  }
+
+  if (error.message === 'Network Error' || error.code === 'ERR_NETWORK' || !error.response) {
+    return `No response from server (${targetUrl}). Ensure phone & laptop are on the same Wi-Fi, EXPO_PUBLIC_API_URL matches ipconfig, and Windows Firewall allows TCP 5000.`;
+  }
+
   return error.message || fallback;
 }
 

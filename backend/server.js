@@ -34,9 +34,19 @@ if (require.main === module) {
     }
     try {
       await checkConnection();
-      logger.info('MySQL database connection verified.');
+      logger.info('DB connected', {
+        host: config.db.host,
+        port: config.db.port,
+        database: config.db.database,
+      });
     } catch (err) {
-      logger.error('Initial MySQL connection check failed', { error: err.message });
+      logger.error('DB connection failed on startup', {
+        host: config.db.host,
+        port: config.db.port,
+        database: config.db.database,
+        code: err.code,
+        error: err.message,
+      });
     }
   });
 

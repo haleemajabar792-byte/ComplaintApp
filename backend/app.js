@@ -107,13 +107,14 @@ app.get('/', (req, res) => {
   });
 });
 
-// Health check with live DB ping
+// Health check with live DB ping (SELECT 1)
 async function healthHandler(req, res) {
   try {
     await checkConnection();
     return res.status(200).json({
       success: true,
       status: 'ok',
+      db: 'connected',
       database: 'connected',
       environment: config.env,
       timestamp: new Date().toISOString(),
@@ -123,6 +124,7 @@ async function healthHandler(req, res) {
     return res.status(503).json({
       success: false,
       status: 'degraded',
+      db: 'disconnected',
       database: 'disconnected',
       timestamp: new Date().toISOString(),
     });
