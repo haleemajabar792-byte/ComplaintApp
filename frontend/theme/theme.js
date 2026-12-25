@@ -57,10 +57,9 @@ export const INSTITUTES = [
 ];
 
 export const STATUS_CONFIG = {
-  Submitted: { color: '#8b5cf6', bg: 'rgba(139,92,246,0.14)', label: 'Submitted', icon: 'paper-plane-outline' },
   Pending: { color: '#f59e0b', bg: 'rgba(245,158,11,0.14)', label: 'Pending', icon: 'time-outline' },
   'In Progress': { color: '#3b82f6', bg: 'rgba(59,130,246,0.14)', label: 'In Progress', icon: 'hourglass-outline' },
-  'Forwarded to Department': { color: '#06b6d4', bg: 'rgba(6,182,212,0.14)', label: 'Forwarded', icon: 'git-branch-outline' },
+  Forwarded: { color: '#06b6d4', bg: 'rgba(6,182,212,0.14)', label: 'Forwarded', icon: 'git-branch-outline' },
   Resolved: { color: '#10b981', bg: 'rgba(16,185,129,0.14)', label: 'Resolved', icon: 'checkmark-circle-outline' },
   Closed: { color: '#6b7280', bg: 'rgba(107,114,128,0.16)', label: 'Closed', icon: 'lock-closed-outline' },
   Rejected: { color: '#ef4444', bg: 'rgba(239,68,68,0.14)', label: 'Rejected', icon: 'close-circle-outline' },
@@ -75,14 +74,13 @@ export const PRIORITY_CONFIG = {
 };
 
 export const ALLOWED_TRANSITIONS = {
-  Submitted: ['Pending', 'In Progress', 'Forwarded to Department', 'Rejected'],
-  Pending: ['In Progress', 'Forwarded to Department', 'Resolved', 'Rejected'],
-  'In Progress': ['Forwarded to Department', 'Resolved', 'Rejected', 'Pending'],
-  'Forwarded to Department': ['In Progress', 'Resolved', 'Rejected'],
+  Pending: ['In Progress', 'Forwarded', 'Rejected'],
+  'In Progress': ['Forwarded', 'Resolved', 'Rejected'],
+  Forwarded: ['In Progress', 'Resolved'],
   Resolved: ['Closed', 'Reopened'],
-  Closed: ['Reopened'],
-  Rejected: ['Reopened'],
-  Reopened: ['Pending', 'In Progress', 'Forwarded to Department', 'Resolved', 'Closed', 'Rejected'],
+  Reopened: ['In Progress'],
+  Closed: [],
+  Rejected: [],
 };
 
 export function getStatusMeta(status) {

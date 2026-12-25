@@ -62,14 +62,25 @@ class Complaint {
     try {
       await conn.beginTransaction();
 
-      const tempTicket = `TMP-${crypto.randomUUID().slice(0, 18)}`;
+      const year = new Date().getUTCFullYear();
+      await conn.query(
+        `INSERT INTO ticket_sequences (year, last_seq) VALUES (?, 1)
+         ON DUPLICATE KEY UPDATE last_seq = last_seq + 1`,
+        [year]
+      );
+      const [[seqRow]] = await conn.query(
+        'SELECT last_seq FROM ticket_sequences WHERE year = ? FOR UPDATE',
+        [year]
+      );
+      const ticketNumber = `CMP-${year}-${String(seqRow.last_seq).padStart(4, '0')}`;
+
       const [res] = await conn.query(
         `INSERT INTO complaints (
            ticket_number, student_id, category_id, department_id, title, description,
            institute, priority, status, is_anonymous
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)`,
         [
-          tempTicket,
+          ticketNumber,
           studentId,
           categoryId,
           departmentId || null,
@@ -82,15 +93,11 @@ class Complaint {
       );
 
       const complaintId = res.insertId;
-      const year = new Date().getUTCFullYear();
-      const ticketNumber = `CMP-${year}-${String(complaintId).padStart(4, '0')}`;
-
-      await conn.query('UPDATE complaints SET ticket_number = ? WHERE id = ?', [ticketNumber, complaintId]);
 
       await conn.query(
         `INSERT INTO complaint_history (
            complaint_id, actor_id, actor_role, action, from_status, to_status, department_id, remarks
-         ) VALUES (?, ?, 'student', 'CREATED', NULL, 'Submitted', ?, ?)`,
+         ) VALUES (?, ?, 'student', 'CREATED', NULL, 'Pending', ?, ?)`,
         [complaintId, studentId, departmentId || null, 'Complaint submitted by student.']
       );
 
@@ -260,7 +267,7 @@ class Complaint {
     let orderSql = 'c.submitted_at DESC';
     if (sort === 'queue') {
       orderSql = `
-        FIELD(c.status, 'Reopened', 'Submitted', 'Pending', 'In Progress', 'Forwarded to Department', 'Resolved', 'Closed', 'Rejected'),
+        FIELD(c.status, 'Reopened', 'Pending', 'In Progress', 'Forwarded', 'Resolved', 'Closed', 'Rejected'),
         FIELD(c.priority, 'Urgent', 'High', 'Medium', 'Low'),
         c.submitted_at ASC
       `;
@@ -443,7 +450,7 @@ class Complaint {
 
       const nextStatus =
         setStatusForwarded && !['Resolved', 'Closed', 'Rejected'].includes(fromStatus)
-          ? 'Forwarded to Department'
+          ? 'Forwarded'
           : fromStatus;
 
       const sets = ['department_id = ?', 'status = ?'];
@@ -575,10 +582,9 @@ class Complaint {
     const [[summary]] = await pool.query(
       `SELECT
          COUNT(*) AS total,
-         COALESCE(SUM(c.status = 'Submitted'), 0) AS submitted,
          COALESCE(SUM(c.status = 'Pending'), 0) AS pending,
          COALESCE(SUM(c.status = 'In Progress'), 0) AS inProgress,
-         COALESCE(SUM(c.status = 'Forwarded to Department'), 0) AS forwarded,
+         COALESCE(SUM(c.status = 'Forwarded'), 0) AS forwarded,
          COALESCE(SUM(c.status = 'Resolved'), 0) AS resolved,
          COALESCE(SUM(c.status = 'Closed'), 0) AS closed,
          COALESCE(SUM(c.status = 'Rejected'), 0) AS rejected,

@@ -82,19 +82,20 @@ npx expo start -c
 
 ---
 
-## Demo Credentials (from `seed.sql`)
+## Demo Credentials (from `backend/scripts/seed.js` / `npm run seed`)
 
-| Role | Email | Password |
-| :--- | :--- | :--- |
-| **Super Admin** | `admin@instisolve.com` | `Admin@123` |
-| **Admin Coordinator** | `coordinator@instisolve.com` | `Admin@123` |
-| **Dept Head (Academics)** | `hod.academics@instisolve.com` | `Admin@123` |
-| **Dept Head (IT)** | `hod.it@instisolve.com` | `Admin@123` |
-| **Student 1** | `hassan@student.edu` | `Student@123` |
-| **Student 2** | `ayesha@student.edu` | `Student@123` |
-| **Student 3** | `bilal@student.edu` | `Student@123` |
-| **Student 4** | `zara@student.edu` | `Student@123` |
-| **Student 5** | `usman@student.edu` | `Student@123` |
+| Role | Name | Username | Password | Seeded Tickets |
+| :--- | :--- | :--- | :--- | :--- |
+| **Admin** | Umar Ali | `umar` | `umar1122` | Sees all **6** |
+| **Student** | Ali | `ali` | `ali1122` | Sees **4** (Pending, In Progress, Forwarded, Resolved) |
+| **Student** | Sara | `sara` | `sara1122` | Sees **2** (Pending, Rejected with reason) |
+
+### Canonical Status Workflow
+`Pending → In Progress | Forwarded | Rejected`  
+`In Progress → Forwarded | Resolved | Rejected`  
+`Forwarded → In Progress | Resolved`  
+`Resolved → Closed | Reopened`  
+`Reopened → In Progress`
 
 ---
 

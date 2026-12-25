@@ -13,12 +13,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Picker } from '@react-native-picker/picker';
-import apiClient, { extractErrorMessage } from '../services/apiClient';
+import { useAuth } from '../context/AuthContext';
+import { extractErrorMessage } from '../services/apiClient';
 import { ErrorBanner } from '../components/StateViews';
-import { COLORS, INSTITUTES } from '../theme/theme';
+import { COLORS } from '../theme/theme';
 
-function InputField({ icon, label, value, onChangeText, placeholder, keyboardType, secureTextEntry, autoCapitalize = 'none', editable = true }) {
+function InputField({ icon, label, value, onChangeText, placeholder, secureTextEntry, autoCapitalize = 'none', editable = true }) {
   const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: 13 }}>
@@ -31,7 +31,6 @@ function InputField({ icon, label, value, onChangeText, placeholder, keyboardTyp
           placeholderTextColor={COLORS.placeholder}
           value={value}
           onChangeText={onChangeText}
-          keyboardType={keyboardType || 'default'}
           secureTextEntry={secureTextEntry}
           autoCapitalize={autoCapitalize}
           autoCorrect={false}
@@ -45,21 +44,23 @@ function InputField({ icon, label, value, onChangeText, placeholder, keyboardTyp
 }
 
 export default function RegisterScreen({ navigation }) {
+  const { registerStudent } = useAuth();
   const [name, setName] = useState('');
   const [rollNumber, setRollNumber] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [institute, setInstitute] = useState('');
-  const [program, setProgram] = useState('');
-  const [semester, setSemester] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleRegister = async () => {
-    if (!name.trim() || !rollNumber.trim() || !email.trim() || !phone.trim() || !institute || !program.trim() || !semester.trim() || !password) {
-      setErrorMsg('Please fill in all required registration fields.');
+    const cleanUsername = username.toLowerCase().trim();
+    if (!name.trim() || !rollNumber.trim() || !cleanUsername || !password) {
+      setErrorMsg('Full name, roll number, username, and password are required.');
+      return;
+    }
+    if (!/^[a-z0-9_]{3,30}$/.test(cleanUsername)) {
+      setErrorMsg('Username must be 3–30 characters (letters, numbers, underscore).');
       return;
     }
     if (password.length < 6) {
@@ -74,23 +75,12 @@ export default function RegisterScreen({ navigation }) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const cleanedEmail = email.toLowerCase().trim();
-      const res = await apiClient.post('/auth/register', {
+      await registerStudent({
         name: name.trim(),
         rollNumber: rollNumber.trim(),
-        email: cleanedEmail,
-        phone: phone.trim(),
-        institute,
-        program: program.trim(),
-        semester: semester.trim(),
+        username: cleanUsername,
         password,
         confirmPassword,
-      });
-
-      navigation.navigate('VerifyEmail', {
-        email: cleanedEmail,
-        devOtp: res.data?.devOtp || null,
-        fromRegister: true,
       });
     } catch (error) {
       setErrorMsg(extractErrorMessage(error, 'Registration failed. Please try again.'));
@@ -113,42 +103,14 @@ export default function RegisterScreen({ navigation }) {
               <Ionicons name="person-add-outline" size={28} color={COLORS.primary} />
             </View>
             <Text style={styles.title}>Student Registration</Text>
-            <Text style={styles.subtitle}>Create your verified university account</Text>
+            <Text style={styles.subtitle}>Create your account and sign in right away</Text>
           </View>
 
           <ErrorBanner message={errorMsg} />
 
-          <InputField icon="person-outline" label="Full Name *" value={name} onChangeText={setName} placeholder="Hassan Ali" autoCapitalize="words" editable={!loading} />
-          <InputField icon="id-card-outline" label="Roll / Registration No. *" value={rollNumber} onChangeText={setRollNumber} placeholder="2024-SE-001" autoCapitalize="characters" editable={!loading} />
-          <InputField icon="mail-outline" label="University Email *" value={email} onChangeText={setEmail} placeholder="hassan@student.edu" keyboardType="email-address" editable={!loading} />
-          <InputField icon="call-outline" label="Phone Number *" value={phone} onChangeText={setPhone} placeholder="03001234567" keyboardType="phone-pad" editable={!loading} />
-
-          <Text style={styles.label}>Department / Institute *</Text>
-          <View style={styles.pickerWrapper}>
-            <Ionicons name="business-outline" size={18} color={COLORS.textMuted} style={styles.inputIcon} />
-            <Picker
-              selectedValue={institute}
-              onValueChange={setInstitute}
-              style={styles.picker}
-              dropdownIconColor={COLORS.textSecondary}
-              enabled={!loading}
-            >
-              <Picker.Item label="Choose your institute..." value="" color={COLORS.textMuted} />
-              {INSTITUTES.map((inst) => (
-                <Picker.Item key={inst} label={inst} value={inst} color="#111827" />
-              ))}
-            </Picker>
-          </View>
-
-          <View style={styles.row2}>
-            <View style={{ flex: 1.3, marginRight: 8 }}>
-              <InputField icon="school-outline" label="Program *" value={program} onChangeText={setProgram} placeholder="BS Software Eng." autoCapitalize="words" editable={!loading} />
-            </View>
-            <View style={{ flex: 0.9 }}>
-              <InputField icon="calendar-outline" label="Semester *" value={semester} onChangeText={setSemester} placeholder="5th" autoCapitalize="words" editable={!loading} />
-            </View>
-          </View>
-
+          <InputField icon="person-outline" label="Full Name *" value={name} onChangeText={setName} placeholder="Ali Ahmed" autoCapitalize="words" editable={!loading} />
+          <InputField icon="id-card-outline" label="Roll Number *" value={rollNumber} onChangeText={setRollNumber} placeholder="2024-SE-001" autoCapitalize="characters" editable={!loading} />
+          <InputField icon="at-outline" label="Username *" value={username} onChangeText={setUsername} placeholder="ali_ahmed" editable={!loading} />
           <InputField icon="lock-closed-outline" label="Password (min 6 chars) *" value={password} onChangeText={setPassword} placeholder="Create password" secureTextEntry editable={!loading} />
           <InputField icon="checkmark-circle-outline" label="Confirm Password *" value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Re-enter password" secureTextEntry editable={!loading} />
 
@@ -210,19 +172,6 @@ const styles = StyleSheet.create({
   inputRowFocused: { borderColor: COLORS.primary, backgroundColor: 'rgba(99,102,241,0.06)' },
   inputIcon: { marginRight: 10 },
   input: { flex: 1, color: COLORS.textPrimary, fontSize: 14 },
-  pickerWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingLeft: 14,
-    marginBottom: 14,
-    height: 50,
-  },
-  picker: { flex: 1, color: COLORS.textPrimary },
-  row2: { flexDirection: 'row' },
   btn: {
     backgroundColor: COLORS.primary,
     height: 52,

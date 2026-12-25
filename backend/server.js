@@ -34,19 +34,10 @@ if (require.main === module) {
     }
     try {
       await checkConnection();
-      logger.info('DB connected', {
-        host: config.db.host,
-        port: config.db.port,
-        database: config.db.database,
-      });
+      logger.info(`DB connected: ${config.db.host}:${config.db.port}/${config.db.database}`);
     } catch (err) {
-      logger.error('DB connection failed on startup', {
-        host: config.db.host,
-        port: config.db.port,
-        database: config.db.database,
-        code: err.code,
-        error: err.message,
-      });
+      logger.error(`DB connection failed (${config.db.host}:${config.db.port}/${config.db.database}): ${err.message}`);
+      process.exit(1);
     }
   });
 

@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "db:migrate": "node database/migrate.js",
     "db:seed": "node database/seed.js",
+    "seed": "node scripts/seed.js",
     "test": "jest --runInBand"
   },
   "engines": {

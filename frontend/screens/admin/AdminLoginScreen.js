@@ -20,7 +20,7 @@ import { COLORS } from '../../theme/theme';
 
 export default function AdminLoginScreen({ navigation }) {
   const { loginAdmin } = useAuth();
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -28,16 +28,16 @@ export default function AdminLoginScreen({ navigation }) {
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleLogin = async () => {
-    const cleanEmail = email.toLowerCase().trim();
-    if (!cleanEmail || !password) {
-      setErrorMsg('Please enter your admin email and password.');
+    const cleanUsername = username.toLowerCase().trim();
+    if (!cleanUsername || !password) {
+      setErrorMsg('Please enter your admin username and password.');
       return;
     }
 
     setLoading(true);
     setErrorMsg('');
     try {
-      await loginAdmin(cleanEmail, password);
+      await loginAdmin(cleanUsername, password);
     } catch (err) {
       setErrorMsg(extractErrorMessage(err, 'Admin login failed. Check your credentials.'));
     } finally {
@@ -68,20 +68,19 @@ export default function AdminLoginScreen({ navigation }) {
 
           <ErrorBanner message={errorMsg} />
 
-          <Text style={styles.label}>Staff Email</Text>
-          <View style={[styles.inputRow, focusedField === 'email' && styles.inputRowFocused]}>
-            <Ionicons name="mail-outline" size={19} color={focusedField === 'email' ? COLORS.adminAccent : COLORS.textMuted} style={styles.inputIcon} />
+          <Text style={styles.label}>Admin Username</Text>
+          <View style={[styles.inputRow, focusedField === 'username' && styles.inputRowFocused]}>
+            <Ionicons name="person-outline" size={19} color={focusedField === 'username' ? COLORS.adminAccent : COLORS.textMuted} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
-              placeholder="admin@instisolve.com"
+              placeholder="umar"
               placeholderTextColor={COLORS.placeholder}
-              value={email}
-              onChangeText={(v) => { setEmail(v); setErrorMsg(''); }}
-              keyboardType="email-address"
+              value={username}
+              onChangeText={(v) => { setUsername(v); setErrorMsg(''); }}
               autoCapitalize="none"
               autoCorrect={false}
               editable={!loading}
-              onFocus={() => setFocusedField('email')}
+              onFocus={() => setFocusedField('username')}
               onBlur={() => setFocusedField(null)}
             />
           </View>
@@ -114,10 +113,6 @@ export default function AdminLoginScreen({ navigation }) {
                 <Text style={styles.btnText}>Sign In to Admin Portal</Text>
               </>
             )}
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.inviteLink} onPress={() => navigation.navigate('AdminInviteRegister')}>
-            <Text style={styles.inviteLinkText}>Have a Super-Admin Invite Code? Activate Staff Account</Text>
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.studentLink} onPress={() => navigation.navigate('Login')} disabled={loading}>

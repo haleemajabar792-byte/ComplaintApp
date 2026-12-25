@@ -91,28 +91,38 @@ export function AuthProvider({ children }) {
     }
   }, [user?.id]);
 
-  const loginStudent = useCallback(async (email, password) => {
-    const res = await apiClient.post('/auth/login', { email, password });
-    const { accessToken, refreshToken, user: userData } = res.data;
-    await saveSession({ accessToken, refreshToken, user: userData });
+  const loginStudent = useCallback(async (username, password) => {
+    const res = await apiClient.post('/auth/login', {
+      username: String(username || '').trim().toLowerCase(),
+      password,
+      portal: 'student',
+    });
+    const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
+    const userData = res.data?.user || res.data?.data?.user;
+    await saveSession({ accessToken, user: userData });
     setUser(userData);
     return userData;
   }, []);
 
-  const loginAdmin = useCallback(async (email, password) => {
-    const res = await apiClient.post('/admin/login', { email, password });
-    const { accessToken, refreshToken, user: userData } = res.data;
-    await saveSession({ accessToken, refreshToken, user: userData });
+  const loginAdmin = useCallback(async (username, password) => {
+    const res = await apiClient.post('/admin/login', {
+      username: String(username || '').trim().toLowerCase(),
+      password,
+    });
+    const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
+    const userData = res.data?.user || res.data?.data?.user;
+    await saveSession({ accessToken, user: userData });
     setUser(userData);
     return userData;
   }, []);
 
   const registerStudent = useCallback(async (payload) => {
     const res = await apiClient.post('/auth/register', payload);
-    const { accessToken, refreshToken, user: userData, devOtp } = res.data;
-    await saveSession({ accessToken, refreshToken, user: userData });
+    const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
+    const userData = res.data?.user || res.data?.data?.user;
+    await saveSession({ accessToken, user: userData });
     setUser(userData);
-    return { user: userData, devOtp };
+    return { user: userData };
   }, []);
 
   const registerWithInvite = useCallback(async (payload) => {

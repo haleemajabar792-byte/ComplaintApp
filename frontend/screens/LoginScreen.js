@@ -21,7 +21,7 @@ import { COLORS } from '../theme/theme';
 
 export default function LoginScreen({ navigation }) {
   const { loginStudent } = useAuth();
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -50,16 +50,16 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleLogin = async () => {
-    const cleanedEmail = email.toLowerCase().trim();
-    if (!cleanedEmail || !password) {
-      setErrorMsg('Please enter both your email address and password.');
+    const cleanedUsername = username.toLowerCase().trim();
+    if (!cleanedUsername || !password) {
+      setErrorMsg('Please enter both your username and password.');
       return;
     }
 
     setLoading(true);
     setErrorMsg('');
     try {
-      await loginStudent(cleanedEmail, password);
+      await loginStudent(cleanedUsername, password);
     } catch (error) {
       setErrorMsg(extractErrorMessage(error, 'Login failed. Please check your credentials.'));
     } finally {
@@ -93,20 +93,19 @@ export default function LoginScreen({ navigation }) {
 
           <ErrorBanner message={errorMsg} />
 
-          <Text style={styles.label}>Email Address</Text>
-          <View style={[styles.inputRow, focusedField === 'email' && styles.inputRowFocused]}>
-            <Ionicons name="mail-outline" size={19} color={focusedField === 'email' ? COLORS.primary : COLORS.textMuted} style={styles.inputIcon} />
+          <Text style={styles.label}>Username</Text>
+          <View style={[styles.inputRow, focusedField === 'username' && styles.inputRowFocused]}>
+            <Ionicons name="person-outline" size={19} color={focusedField === 'username' ? COLORS.primary : COLORS.textMuted} style={styles.inputIcon} />
             <TextInput
               style={styles.input}
-              placeholder="hassan@student.edu"
+              placeholder="ali"
               placeholderTextColor={COLORS.placeholder}
-              value={email}
-              onChangeText={(v) => { setEmail(v); setErrorMsg(''); }}
-              keyboardType="email-address"
+              value={username}
+              onChangeText={(v) => { setUsername(v); setErrorMsg(''); }}
               autoCapitalize="none"
               autoCorrect={false}
               editable={!loading}
-              onFocus={() => setFocusedField('email')}
+              onFocus={() => setFocusedField('username')}
               onBlur={() => setFocusedField(null)}
             />
           </View>
@@ -130,14 +129,7 @@ export default function LoginScreen({ navigation }) {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.utilityRow}>
-            <TouchableOpacity onPress={() => navigation.navigate('VerifyEmail', { email: email.trim() })}>
-              <Text style={styles.utilityLink}>Verify Email</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')}>
-              <Text style={styles.utilityLink}>Forgot Password?</Text>
-            </TouchableOpacity>
-          </View>
+          <View style={styles.utilityRow} />
 
           <TouchableOpacity
             style={[styles.btn, loading && styles.btnDisabled]}
