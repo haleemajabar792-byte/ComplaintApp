@@ -1,13 +1,11 @@
 /**
- * Centralized Axios API Client with JWT Attach, Refresh Token Rotation, and 401 Auto-Logout
+ * Centralized Axios API Client with JWT Attach and single-shot 401 Auto-Logout
  */
 import axios from 'axios';
-import { API_BASE_URL, API_URL } from '../config/api';
+import { API_BASE_URL } from '../config/api';
 import {
   clearSession,
   getAccessToken,
-  getRefreshToken,
-  saveSession,
 } from '../utils/auth';
 
 const apiClient = axios.create({
@@ -19,20 +17,23 @@ const apiClient = axios.create({
 });
 
 let unauthorizedHandler = null;
-let isRefreshing = false;
-let refreshSubscribers = [];
+let isHandlingUnauthorized = false;
 
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
 }
 
-function subscribeTokenRefresh(cb) {
-  refreshSubscribers.push(cb);
+export function clearAuthHeader() {
+  if (apiClient.defaults?.headers?.common) {
+    delete apiClient.defaults.headers.common.Authorization;
+  }
+  if (apiClient.defaults?.headers) {
+    delete apiClient.defaults.headers.Authorization;
+  }
 }
 
-function onTokenRefreshed(newToken, err = null) {
-  refreshSubscribers.forEach((cb) => cb(newToken, err));
-  refreshSubscribers = [];
+export function resetUnauthorizedGuard() {
+  isHandlingUnauthorized = false;
 }
 
 apiClient.interceptors.request.use(
@@ -63,60 +64,16 @@ apiClient.interceptors.response.use(
       originalRequest?.url?.includes('/auth/register') ||
       originalRequest?.url?.includes('/auth/refresh');
 
-    if (status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
-      originalRequest._retry = true;
-
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          subscribeTokenRefresh((newToken, refreshErr) => {
-            if (refreshErr || !newToken) {
-              reject(refreshErr || error);
-              return;
-            }
-            originalRequest.headers.Authorization = `Bearer ${newToken}`;
-            resolve(apiClient(originalRequest));
-          });
-        });
-      }
-
-      isRefreshing = true;
-      try {
-        const storedRefresh = await getRefreshToken();
-        if (!storedRefresh) {
-          throw new Error('No refresh token available');
-        }
-
-        const res = await axios.post(
-          `${API_BASE_URL}/auth/refresh`,
-          { refreshToken: storedRefresh },
-          { timeout: 10000 }
-        );
-
-        const newAccess = res.data?.accessToken || res.data?.token;
-        const newRefresh = res.data?.refreshToken;
-        const user = res.data?.user;
-
-        if (!newAccess) throw new Error('Refresh response missing token');
-
-        await saveSession({
-          accessToken: newAccess,
-          refreshToken: newRefresh || storedRefresh,
-          user,
-        });
-
-        onTokenRefreshed(newAccess, null);
-        originalRequest.headers.Authorization = `Bearer ${newAccess}`;
-        return apiClient(originalRequest);
-      } catch (refreshError) {
-        onTokenRefreshed(null, refreshError);
+    if (status === 401 && originalRequest && !isAuthEndpoint) {
+      if (!isHandlingUnauthorized) {
+        isHandlingUnauthorized = true;
+        clearAuthHeader();
         await clearSession();
         if (unauthorizedHandler) {
-          unauthorizedHandler();
+          await unauthorizedHandler();
         }
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
+      return Promise.reject(error);
     }
 
     return Promise.reject(error);

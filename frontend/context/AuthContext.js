@@ -2,7 +2,11 @@
  * Global Authentication & Notifications Context
  */
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import apiClient, { setUnauthorizedHandler } from '../services/apiClient';
+import apiClient, {
+  clearAuthHeader,
+  resetUnauthorizedGuard,
+  setUnauthorizedHandler,
+} from '../services/apiClient';
 import {
   clearSession,
   getSession,
@@ -23,6 +27,7 @@ export function AuthProvider({ children }) {
   const [unreadCount, setUnreadCount] = useState(0);
 
   const handleForceLogout = useCallback(async () => {
+    clearAuthHeader();
     await clearSession();
     setUser(null);
     setUnreadCount(0);
@@ -100,6 +105,7 @@ export function AuthProvider({ children }) {
     const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
     const userData = res.data?.user || res.data?.data?.user;
     await saveSession({ accessToken, user: userData });
+    resetUnauthorizedGuard();
     setUser(userData);
     return userData;
   }, []);
@@ -112,6 +118,7 @@ export function AuthProvider({ children }) {
     const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
     const userData = res.data?.user || res.data?.data?.user;
     await saveSession({ accessToken, user: userData });
+    resetUnauthorizedGuard();
     setUser(userData);
     return userData;
   }, []);
@@ -121,6 +128,7 @@ export function AuthProvider({ children }) {
     const accessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken || res.data?.data?.token;
     const userData = res.data?.user || res.data?.data?.user;
     await saveSession({ accessToken, user: userData });
+    resetUnauthorizedGuard();
     setUser(userData);
     return { user: userData };
   }, []);
@@ -146,12 +154,13 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const session = await getSession();
-      if (session.refreshToken) {
-        await apiClient.post('/auth/logout', { refreshToken: session.refreshToken });
+      if (session.accessToken) {
+        await apiClient.post('/auth/logout', {});
       }
     } catch {
       // Always clear local session even when offline
     } finally {
+      clearAuthHeader();
       await clearSession();
       setUser(null);
       setUnreadCount(0);

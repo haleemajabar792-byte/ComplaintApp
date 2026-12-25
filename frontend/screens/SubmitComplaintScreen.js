@@ -160,10 +160,10 @@ export default function SubmitComplaintScreen({ navigation }) {
 
       Alert.alert(
         'Complaint Submitted',
-        `Ticket ${created?.ticketNumber || ''} has been logged successfully.`,
+        `Complaint ${created?.ticketNumber || ''} submitted successfully.`,
         [
           {
-            text: 'View Ticket',
+            text: 'View Complaint',
             onPress: () => navigation.navigate('ComplaintDetail', { complaintId: created?.id, complaint: created }),
           },
           { text: 'OK' },

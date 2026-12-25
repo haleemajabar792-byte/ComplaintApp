@@ -56,7 +56,7 @@ function StudentTabs() {
         name="Submit"
         component={SubmitComplaintScreen}
         options={{
-          title: 'New Ticket',
+          title: 'New Complaint',
           tabBarIcon: ({ color, size }) => <Ionicons name="add-circle-outline" size={size} color={color} />,
         }}
       />
@@ -64,7 +64,7 @@ function StudentTabs() {
         name="MyComplaints"
         component={MyComplaintsScreen}
         options={{
-          title: 'My Tickets',
+          title: 'My Complaints',
           tabBarIcon: ({ color, size }) => <Ionicons name="document-text-outline" size={size} color={color} />,
         }}
       />

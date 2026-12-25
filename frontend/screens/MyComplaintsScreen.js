@@ -117,7 +117,7 @@ export default function MyComplaintsScreen({ navigation }) {
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>My Complaints</Text>
-          <Text style={styles.headerCount}>{total} ticket{total !== 1 ? 's' : ''}</Text>
+          <Text style={styles.headerCount}>{total} complaint{total !== 1 ? 's' : ''}</Text>
         </View>
         <TouchableOpacity style={styles.sortBtn} onPress={cycleSort}>
           <Ionicons name="swap-vertical-outline" size={15} color={COLORS.primary} />
@@ -129,7 +129,7 @@ export default function MyComplaintsScreen({ navigation }) {
         <Ionicons name="search-outline" size={17} color={COLORS.textMuted} style={{ marginRight: 8 }} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Search ticket # or title..."
+          placeholder="Search complaint no. or title..."
           placeholderTextColor={COLORS.placeholder}
           value={search}
           onChangeText={setSearch}

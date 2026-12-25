@@ -105,7 +105,7 @@ export default function DashboardScreen({ navigation }) {
 
         <Text style={styles.sectionTitle}>Overview</Text>
         <View style={styles.cardGrid}>
-          <StatCard label="Total Tickets" value={stats?.total} icon="layers-outline" color={COLORS.primary} />
+          <StatCard label="Total Complaints" value={stats?.total} icon="layers-outline" color={COLORS.primary} />
           <StatCard label="Open / Pending" value={(stats?.submitted || 0) + (stats?.pending || 0) + (stats?.reopened || 0)} icon="time-outline" color={COLORS.warning} />
           <StatCard label="In Progress / Fwd" value={(stats?.inProgress || 0) + (stats?.forwarded || 0)} icon="git-branch-outline" color={COLORS.info} />
           <StatCard label="Resolved / Closed" value={(stats?.resolved || 0) + (stats?.closed || 0)} icon="checkmark-circle-outline" color={COLORS.success} />

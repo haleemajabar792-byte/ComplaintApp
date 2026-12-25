@@ -118,7 +118,7 @@ export default function ComplaintDetailAdminScreen({ route, navigation }) {
       if (res.data?.complaint) setComplaint(res.data.complaint);
       setStatusModal(false);
       setStatusNote('');
-      Alert.alert('Status Updated', `Ticket moved to ${nextStatus}.`);
+      Alert.alert('Status Updated', `Complaint moved to ${nextStatus}.`);
     } catch (err) {
       Alert.alert('Update Failed', extractErrorMessage(err));
     } finally {

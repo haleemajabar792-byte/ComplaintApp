@@ -60,3 +60,11 @@
 2. Allow inbound TCP `5000` in Windows Firewall (`scripts/windows-firewall.bat` as Administrator) if needed on your phone.
 3. Confirm `frontend/.env` has your current Wi-Fi IPv4 (`EXPO_PUBLIC_API_URL=http://192.168.2.11:5000`).
 4. Restart Expo with `cd frontend && npx expo start -c`.
+
+## Logout Fix & "Complaint" Wording Cleanup — DONE
+- **Logout / 401 hardening:**
+  - `frontend/utils/auth.js`: `clearSession()` clears SecureStore keys and legacy AsyncStorage caches (`complaints`, `dashboard`, etc.).
+  - `frontend/services/apiClient.js`: added `clearAuthHeader()` and `resetUnauthorizedGuard()`; replaced dead refresh-token retry with single-shot 401 logout handler (no loops).
+  - `frontend/context/AuthContext.js`: `logout()` and `handleForceLogout()` call `clearAuthHeader()`, `clearSession()`, and reset `user`/`unreadCount` state so `Navigation.js` immediately switches to `AuthStack` (Android back button cannot return).
+  - Confirmed both `ProfileScreen.js` and `admin/SettingsScreen.js` `Alert.alert` confirm callbacks invoke `logout()`.
+- **Wording ("Ticket" -> "Complaint"):** Updated `Navigation.js` tabs (`New Complaint`, `My Complaints`), `ComplaintDetailScreen.js`, `MyComplaintsScreen.js`, `SubmitComplaintScreen.js`, `AllComplaintsScreen.js`, `ComplaintDetailAdminScreen.js`, `DashboardScreen.js`, and `DepartmentsScreen.js`. Internal DB/API/style identifiers (`ticketNumber`, `ticket_number`, `styles.ticket`, `styles.ticketNum`) left unchanged.

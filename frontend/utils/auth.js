@@ -73,10 +73,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
         return getSecureItem(KEYS.REFRESH_TOKEN);
       }
 
+      const LEGACY_CACHE_KEYS = [
+        'instisolve_access_token',
+        'instisolve_refresh_token',
+        'instisolve_user',
+        'complaints',
+        'dashboard',
+        'token',
+        'studentId',
+        'name',
+        'email',
+        'institute',
+        'phone',
+        'role',
+      ];
+
       export async function clearSession() {
-        await Promise.all([
+        const tasks = [
           deleteSecureItem(KEYS.ACCESS_TOKEN),
           deleteSecureItem(KEYS.REFRESH_TOKEN),
           deleteSecureItem(KEYS.USER),
-        ]);
+          AsyncStorage.multiRemove(LEGACY_CACHE_KEYS).catch(() => {}),
+        ];
+        await Promise.all(tasks);
       }

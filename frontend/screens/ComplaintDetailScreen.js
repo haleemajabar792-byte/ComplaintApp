@@ -192,7 +192,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
   if (loading && !complaint) {
     return (
       <SafeAreaView style={styles.safe} edges={['top']}>
-        <LoadingState message="Loading ticket details..." />
+        <LoadingState message="Loading complaint details..." />
       </SafeAreaView>
     );
   }
@@ -222,7 +222,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
         <TouchableOpacity style={styles.topBackBtn} onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.topBarTitle}>{complaint.ticketNumber || `Ticket #${complaint.id}`}</Text>
+        <Text style={styles.topBarTitle}>{complaint.ticketNumber || `Complaint #${complaint.id}`}</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -466,7 +466,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 <Text style={{ color: COLORS.textSecondary, fontWeight: '600' }}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.modalConfirm, { backgroundColor: COLORS.warning }]} onPress={handleReopen} disabled={reopening}>
-                {reopening ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Reopen Ticket</Text>}
+                {reopening ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Reopen Complaint</Text>}
               </TouchableOpacity>
             </View>
           </View>

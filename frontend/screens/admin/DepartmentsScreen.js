@@ -138,7 +138,7 @@ export default function DepartmentsScreen() {
                 <View style={styles.codePill}>
                   <Text style={styles.codeText}>{item.code}</Text>
                 </View>
-                <Text style={styles.countText}>{item.complaint_count || 0} tickets</Text>
+                <Text style={styles.countText}>{item.complaint_count || 0} complaints</Text>
               </View>
               <Text style={styles.deptName}>{item.name}</Text>
               {!!item.head_name && <Text style={styles.meta}>Head: {item.head_name}</Text>}

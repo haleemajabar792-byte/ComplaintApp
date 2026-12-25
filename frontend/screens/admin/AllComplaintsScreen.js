@@ -101,7 +101,7 @@ export default function AllComplaintsScreen({ navigation }) {
         <Ionicons name="search-outline" size={17} color={COLORS.textMuted} style={{ marginRight: 8 }} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Search ticket #, title, student, roll no..."
+          placeholder="Search complaint no., title, student, roll no..."
           placeholderTextColor={COLORS.placeholder}
           value={search}
           onChangeText={setSearch}
