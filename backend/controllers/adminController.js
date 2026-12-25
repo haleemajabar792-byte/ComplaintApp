@@ -192,16 +192,18 @@ async function listUsers(req, res, next) {
 
 async function createStaffUser(req, res, next) {
   try {
-    const email = req.body.email.toLowerCase().trim();
-    const existing = await User.findByEmail(email);
-    if (existing) throw new AppError('Email already exists.', 409);
+    const username = String(req.body.username || '').trim().toLowerCase();
+    if (!username) throw new AppError('Username is required.', 400);
+    const existing = await User.findByUsername(username);
+    if (existing) throw new AppError('Username already exists.', 409);
 
     const passwordHash = await bcrypt.hash(req.body.password, 10);
     const user = await User.create({
       roleName: req.body.role || 'admin',
       departmentId: req.body.departmentId ? parseInt(req.body.departmentId, 10) : null,
       name: sanitizeText(req.body.name),
-      email,
+      username,
+      email: req.body.email || null,
       phone: sanitizeText(req.body.phone),
       institute: 'All Institutes',
       passwordHash,

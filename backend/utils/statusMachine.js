@@ -1,12 +1,12 @@
 /**
- * Complaint Status Lifecycle & Priority Rules
+ * Complaint status lifecycle.
+ * Staff and students have separate allowed transitions.
  */
 
 const COMPLAINT_STATUSES = [
-  'Submitted',
   'Pending',
   'In Progress',
-  'Forwarded to Department',
+  'Forwarded',
   'Resolved',
   'Closed',
   'Rejected',
@@ -15,39 +15,39 @@ const COMPLAINT_STATUSES = [
 
 const COMPLAINT_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
 
-/**
- * Strict allowed status transitions.
- * Note: Closed complaints CANNOT move back to Pending/In Progress directly —
- * they must first transition through `Reopened`.
- */
-const ALLOWED_TRANSITIONS = {
-  Submitted: ['Pending', 'In Progress', 'Forwarded to Department', 'Rejected'],
-  Pending: ['In Progress', 'Forwarded to Department', 'Resolved', 'Rejected'],
-  'In Progress': ['Forwarded to Department', 'Resolved', 'Rejected', 'Pending'],
-  'Forwarded to Department': ['In Progress', 'Resolved', 'Rejected'],
-  Resolved: ['Closed', 'Reopened'],
-  Closed: ['Reopened'],
-  Rejected: ['Reopened'],
-  Reopened: ['Pending', 'In Progress', 'Forwarded to Department', 'Resolved', 'Closed', 'Rejected'],
+const ADMIN_TRANSITIONS = {
+  Pending: ['In Progress', 'Forwarded', 'Rejected'],
+  'In Progress': ['Forwarded', 'Resolved', 'Rejected'],
+  Forwarded: ['In Progress', 'Resolved'],
+  Reopened: ['In Progress'],
 };
 
-const EDITABLE_BY_STUDENT_STATUSES = ['Submitted', 'Pending'];
-const REOPENABLE_STATUSES = ['Resolved', 'Closed'];
-const FEEDBACK_ALLOWED_STATUSES = ['Resolved', 'Closed'];
+const STUDENT_TRANSITIONS = {
+  Resolved: ['Closed', 'Reopened'],
+};
 
-function isValidTransition(fromStatus, toStatus) {
+const EDITABLE_BY_STUDENT_STATUSES = ['Pending'];
+const REOPENABLE_STATUSES = ['Resolved'];
+
+function isStaffRole(role) {
+  return role === 'admin' || role === 'super_admin' || role === 'department_head';
+}
+
+function isValidTransition(fromStatus, toStatus, role = 'admin') {
   if (!fromStatus || !toStatus) return false;
   if (fromStatus === toStatus) return false;
-  const allowed = ALLOWED_TRANSITIONS[fromStatus] || [];
+  const table = role === 'student' ? STUDENT_TRANSITIONS : isStaffRole(role) ? ADMIN_TRANSITIONS : {};
+  const allowed = table[fromStatus] || [];
   return allowed.includes(toStatus);
 }
 
 module.exports = {
   COMPLAINT_STATUSES,
   COMPLAINT_PRIORITIES,
-  ALLOWED_TRANSITIONS,
+  ADMIN_TRANSITIONS,
+  STUDENT_TRANSITIONS,
   EDITABLE_BY_STUDENT_STATUSES,
   REOPENABLE_STATUSES,
-  FEEDBACK_ALLOWED_STATUSES,
   isValidTransition,
+  isStaffRole,
 };

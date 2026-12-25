@@ -1,7 +1,6 @@
 /**
  * Authentication & Profile Controller
  */
-const bcrypt = require('bcryptjs');
 const authService = require('../services/authService');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
@@ -21,11 +20,7 @@ async function registerStudent(req, res, next) {
       {
         name: sanitizeText(req.body.name),
         rollNumber: sanitizeText(req.body.rollNumber),
-        email: req.body.email,
-        phone: sanitizeText(req.body.phone),
-        institute: sanitizeText(req.body.institute),
-        program: sanitizeText(req.body.program),
-        semester: sanitizeText(req.body.semester),
+        username: req.body.username,
         password: req.body.password,
       },
       reqMeta(req)
@@ -33,15 +28,13 @@ async function registerStudent(req, res, next) {
 
     return sendSuccess(res, {
       statusCode: 201,
-      message: 'Account created! Please verify your email using the 6-digit code sent to you.',
+      message: 'Account created. You are signed in.',
       data: result,
       extra: {
         token: result.accessToken,
         accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
         student: result.user,
         user: result.user,
-        devOtp: result.devOtp,
       },
     });
   } catch (err) {
@@ -49,43 +42,13 @@ async function registerStudent(req, res, next) {
   }
 }
 
-async function registerWithInvite(req, res, next) {
-  try {
-    const result = await authService.registerWithInvite(
-      {
-        inviteCode: req.body.inviteCode,
-        name: sanitizeText(req.body.name),
-        email: req.body.email,
-        phone: sanitizeText(req.body.phone),
-        institute: sanitizeText(req.body.institute),
-        password: req.body.password,
-      },
-      reqMeta(req)
-    );
-
-    return sendSuccess(res, {
-      statusCode: 201,
-      message: 'Staff account created successfully.',
-      data: result,
-      extra: {
-        token: result.accessToken,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-        user: result.user,
-      },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function loginStudent(req, res, next) {
+async function login(req, res, next) {
   try {
     const result = await authService.login(
       {
-        email: req.body.email,
+        username: req.body.username,
         password: req.body.password,
-        allowedRoles: ['student'],
+        portal: req.body.portal || null,
       },
       reqMeta(req)
     );
@@ -96,54 +59,9 @@ async function loginStudent(req, res, next) {
       extra: {
         token: result.accessToken,
         accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-        student: result.user,
         user: result.user,
-      },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function loginAdmin(req, res, next) {
-  try {
-    const result = await authService.login(
-      {
-        email: req.body.email,
-        password: req.body.password,
-        allowedRoles: ['admin', 'super_admin', 'department_head'],
-      },
-      reqMeta(req)
-    );
-
-    return sendSuccess(res, {
-      message: 'Admin login successful',
-      data: result,
-      extra: {
-        token: result.accessToken,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-        admin: result.user,
-        user: result.user,
-      },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function refreshToken(req, res, next) {
-  try {
-    const result = await authService.refreshSession(req.body.refreshToken, reqMeta(req));
-    return sendSuccess(res, {
-      message: 'Session refreshed',
-      data: result,
-      extra: {
-        token: result.accessToken,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-        user: result.user,
+        student: result.user.role === 'student' ? result.user : undefined,
+        admin: result.user.role !== 'student' ? result.user : undefined,
       },
     });
   } catch (err) {
@@ -153,61 +71,7 @@ async function refreshToken(req, res, next) {
 
 async function logout(req, res, next) {
   try {
-    await authService.logout(req.body?.refreshToken);
     return sendSuccess(res, { message: 'Logged out successfully' });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function verifyEmail(req, res, next) {
-  try {
-    const result = await authService.verifyEmail({
-      email: req.body.email,
-      otp: req.body.otp,
-    });
-    return sendSuccess(res, {
-      message: result.alreadyVerified ? 'Email is already verified.' : 'Email verified successfully!',
-      data: result,
-      extra: { user: result.user },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function resendVerification(req, res, next) {
-  try {
-    const info = await authService.resendVerificationOtp(req.body.email);
-    return sendSuccess(res, {
-      message: 'Verification code sent.',
-      extra: { devOtp: info.devOtp },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function forgotPassword(req, res, next) {
-  try {
-    const result = await authService.forgotPassword(req.body.email);
-    return sendSuccess(res, {
-      message: 'If an account matches that email, a 6-digit password reset code has been sent.',
-      extra: { devOtp: result.devOtp },
-    });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function resetPassword(req, res, next) {
-  try {
-    await authService.resetPassword({
-      email: req.body.email,
-      otp: req.body.otp,
-      newPassword: req.body.newPassword,
-    });
-    return sendSuccess(res, { message: 'Password has been reset successfully. You can now sign in.' });
   } catch (err) {
     return next(err);
   }
@@ -219,7 +83,7 @@ async function changePassword(req, res, next) {
       currentPassword: req.body.currentPassword,
       newPassword: req.body.newPassword,
     });
-    return sendSuccess(res, { message: 'Password updated successfully. Please sign in again.' });
+    return sendSuccess(res, { message: 'Password updated successfully' });
   } catch (err) {
     return next(err);
   }
@@ -228,12 +92,10 @@ async function changePassword(req, res, next) {
 async function getProfile(req, res, next) {
   try {
     const user = await User.findById(req.user.id);
-    if (!user) throw new AppError('User not found', 404);
-    const formatted = authService.formatUser(user);
+    if (!user) throw new AppError('Account not found.', 404);
     return sendSuccess(res, {
-      message: 'Profile retrieved successfully',
-      data: formatted,
-      extra: { user: formatted, student: formatted },
+      message: 'Profile retrieved',
+      extra: { user: authService.formatUser(user) },
     });
   } catch (err) {
     return next(err);
@@ -242,20 +104,15 @@ async function getProfile(req, res, next) {
 
 async function updateProfile(req, res, next) {
   try {
-    const fields = {};
-    if (req.body.name !== undefined) fields.name = sanitizeText(req.body.name);
-    if (req.body.phone !== undefined) fields.phone = sanitizeText(req.body.phone);
-    if (req.body.program !== undefined) fields.program = sanitizeText(req.body.program);
-    if (req.body.semester !== undefined) fields.semester = sanitizeText(req.body.semester);
-    if (req.body.notifyPush !== undefined) fields.notifyPush = req.body.notifyPush ? 1 : 0;
-    if (req.body.notifyEmail !== undefined) fields.notifyEmail = req.body.notifyEmail ? 1 : 0;
-
-    const updated = await User.updateProfile(req.user.id, fields);
-    const formatted = authService.formatUser(updated);
+    const updated = await User.updateProfile(req.user.id, {
+      name: req.body.name !== undefined ? sanitizeText(req.body.name) : undefined,
+      phone: req.body.phone !== undefined ? sanitizeText(req.body.phone) : undefined,
+      program: req.body.program !== undefined ? sanitizeText(req.body.program) : undefined,
+      semester: req.body.semester !== undefined ? sanitizeText(req.body.semester) : undefined,
+    });
     return sendSuccess(res, {
-      message: 'Profile updated successfully',
-      data: formatted,
-      extra: { user: formatted, student: formatted },
+      message: 'Profile updated',
+      extra: { user: authService.formatUser(updated) },
     });
   } catch (err) {
     return next(err);
@@ -264,15 +121,13 @@ async function updateProfile(req, res, next) {
 
 module.exports = {
   registerStudent,
-  registerWithInvite,
-  loginStudent,
-  loginAdmin,
-  refreshToken,
+  login,
+  loginStudent: login,
+  loginAdmin: (req, res, next) => {
+    req.body.portal = 'admin';
+    return login(req, res, next);
+  },
   logout,
-  verifyEmail,
-  resendVerification,
-  forgotPassword,
-  resetPassword,
   changePassword,
   getProfile,
   updateProfile,

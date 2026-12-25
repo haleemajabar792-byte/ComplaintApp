@@ -5,14 +5,12 @@ const AppError = require('../utils/AppError');
 const {
   isValidTransition,
   EDITABLE_BY_STUDENT_STATUSES,
-  REOPENABLE_STATUSES,
 } = require('../utils/statusMachine');
 const Complaint = require('../models/Complaint');
 const Category = require('../models/Category');
 const Department = require('../models/Department');
 const AuditLog = require('../models/AuditLog');
 const User = require('../models/User');
-const notificationService = require('./notificationService');
 
 async function createComplaint({ studentId, payload, files = [], meta = {} }) {
   const category = await Category.findById(payload.categoryId);
@@ -38,11 +36,9 @@ async function createComplaint({ studentId, payload, files = [], meta = {} }) {
     description: payload.description,
     institute: payload.institute || student?.institute || null,
     priority: payload.priority || 'Medium',
-    isAnonymous: Boolean(payload.isAnonymous),
+    isAnonymous: false,
     attachments: files,
   });
-
-  await notificationService.notifyOnComplaintCreated(complaint, student);
 
   await AuditLog.record({
     actorId: studentId,
@@ -125,7 +121,7 @@ async function withdrawByStudent(complaintId, user) {
   }
   if (!isAdmin && !EDITABLE_BY_STUDENT_STATUSES.includes(existing.status)) {
     throw new AppError(
-      `Only complaints in Submitted or Pending state can be withdrawn (current: ${existing.status}).`,
+      `Only Pending complaints can be withdrawn (current: ${existing.status}).`,
       400
     );
   }
@@ -144,34 +140,39 @@ async function reopenByStudent(complaintId, studentId, reason) {
   if (existing.rawStudentId !== studentId) {
     throw new AppError('You are not authorized to reopen this complaint.', 403);
   }
-  if (!REOPENABLE_STATUSES.includes(existing.status)) {
-    throw new AppError('Only Resolved or Closed complaints can be reopened.', 400);
+  if (!isValidTransition(existing.status, 'Reopened', 'student')) {
+    throw new AppError('Only a Resolved complaint can be reopened by the student.', 400);
   }
 
-  const updated = await Complaint.updateStatus({
+  return Complaint.updateStatus({
     complaintId,
     fromStatus: existing.status,
     toStatus: 'Reopened',
     actorId: studentId,
     actorRole: 'student',
-    remarks: reason || 'Student requested reopening due to unresolved issue.',
+    remarks: reason || 'Student reopened the complaint.',
   });
+}
 
-  // Notify staff
-  const staff = await User.findAdminsAndDeptHeads(updated.departmentId);
-  await Promise.all(
-    staff.map((m) =>
-      notificationService.dispatchToUser({
-        userId: m.id,
-        complaintId: updated.id,
-        type: 'COMPLAINT_REOPENED',
-        title: `Ticket ${updated.ticketNumber} Reopened`,
-        message: `Student reopened "${updated.title}": ${reason || 'No reason provided'}`,
-      })
-    )
-  );
+async function closeByStudent(complaintId, studentId, reason) {
+  const existing = await Complaint.findById(complaintId);
+  if (!existing) throw new AppError('Complaint not found.', 404);
+  if (existing.rawStudentId !== studentId) {
+    throw new AppError('You are not authorized to close this complaint.', 403);
+  }
+  if (!isValidTransition(existing.status, 'Closed', 'student')) {
+    throw new AppError('Only a Resolved complaint can be closed by the student.', 400);
+  }
 
-  return updated;
+  return Complaint.updateStatus({
+    complaintId,
+    fromStatus: existing.status,
+    toStatus: 'Closed',
+    actorId: studentId,
+    actorRole: 'student',
+    remarks: reason || 'Closed by student.',
+    reason: reason || 'Closed by student.',
+  });
 }
 
 async function changeStatus(complaintId, actor, { status, remarks, reason, deadlineAt, assignedTo }, meta = {}) {
@@ -182,7 +183,11 @@ async function changeStatus(complaintId, actor, { status, remarks, reason, deadl
     throw new AppError('You can only update complaints assigned to your department.', 403);
   }
 
-  if (!isValidTransition(existing.status, status)) {
+  if (actor.role === 'student') {
+    throw new AppError('Students close or reopen a resolved complaint from their own ticket.', 403);
+  }
+
+  if (!isValidTransition(existing.status, status, actor.role)) {
     throw new AppError(
       `Invalid status transition from "${existing.status}" to "${status}".`,
       400
@@ -204,8 +209,6 @@ async function changeStatus(complaintId, actor, { status, remarks, reason, deadl
     deadlineAt,
     assignedTo,
   });
-
-  await notificationService.notifyOnStatusChanged(updated, status, remarks || reason);
 
   await AuditLog.record({
     actorId: actor.id,
@@ -230,6 +233,13 @@ async function forwardComplaint(complaintId, actor, { departmentId, department, 
     throw new AppError('Target department not found.', 404);
   }
 
+  if (setStatusForwarded && !isValidTransition(existing.status, 'Forwarded', actor.role)) {
+    throw new AppError(
+      `Invalid status transition from "${existing.status}" to "Forwarded".`,
+      400
+    );
+  }
+
   const updated = await Complaint.forwardToDepartment({
     complaintId,
     fromStatus: existing.status,
@@ -242,8 +252,6 @@ async function forwardComplaint(complaintId, actor, { departmentId, department, 
     actorRole: actor.role,
     setStatusForwarded,
   });
-
-  await notificationService.notifyOnDepartmentForwarded(updated, dept, remarks);
 
   await AuditLog.record({
     actorId: actor.id,
@@ -283,34 +291,6 @@ async function addResponse(complaintId, user, { message, isInternal = false, fil
     attachments: files,
   });
 
-  // Notify relevant party when public reply is added
-  if (!isInternal) {
-    if (user.role === 'student') {
-      const staff = await User.findAdminsAndDeptHeads(existing.departmentId);
-      await Promise.all(
-        staff.map((m) =>
-          notificationService.dispatchToUser({
-            userId: m.id,
-            complaintId,
-            type: 'STUDENT_REPLY',
-            title: `Reply on ${existing.ticketNumber}`,
-            message: `Student replied: ${message.slice(0, 100)}`,
-          })
-        )
-      );
-    } else {
-      await notificationService.dispatchToUser({
-        userId: existing.rawStudentId,
-        complaintId,
-        type: 'ADMIN_RESPONSE',
-        title: `New Response on ${existing.ticketNumber}`,
-        message: `${user.name}: ${message.slice(0, 120)}`,
-        emailSubject: `InstiSolve — New Update on Ticket ${existing.ticketNumber}`,
-        emailText: `Hello ${existing.studentName},\n\n${user.name} (${user.role}) posted an update on your complaint "${existing.title}":\n\n"${message}"`,
-      });
-    }
-  }
-
   return response;
 }
 
@@ -320,6 +300,7 @@ module.exports = {
   editByStudent,
   withdrawByStudent,
   reopenByStudent,
+  closeByStudent,
   changeStatus,
   forwardComplaint,
   addResponse,

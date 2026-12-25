@@ -121,6 +121,22 @@ async function withdraw(req, res, next) {
   }
 }
 
+async function close(req, res, next) {
+  try {
+    const updated = await complaintService.closeByStudent(
+      parseInt(req.params.id, 10),
+      req.user.id,
+      sanitizeText(req.body.reason)
+    );
+    return sendSuccess(res, {
+      message: 'Complaint closed successfully',
+      data: updated,
+      extra: { complaint: updated },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
 async function reopen(req, res, next) {
   try {
     const updated = await complaintService.reopenByStudent(

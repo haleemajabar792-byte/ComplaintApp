@@ -50,9 +50,7 @@ const config = {
 
   jwt: {
     accessSecret: getRequiredSecret('JWT_ACCESS_SECRET', 'JWT_SECRET'),
-    refreshSecret: getRequiredSecret('JWT_REFRESH_SECRET', 'JWT_SECRET'),
-    accessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
-    refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
+    accessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '7d',
   },
 
   corsOrigins: (process.env.CORS_ORIGINS || '')
@@ -63,21 +61,11 @@ const config = {
   security: {
     maxFailedLogins: parseInt(process.env.MAX_FAILED_LOGINS || '5', 10),
     lockTimeMinutes: parseInt(process.env.LOCK_TIME_MINUTES || '15', 10),
-    otpExpiresMinutes: parseInt(process.env.OTP_EXPIRES_MINUTES || '15', 10),
   },
 
   upload: {
     dir: path.resolve(__dirname, '..', process.env.UPLOAD_DIR || 'uploads'),
     maxSizeBytes: (parseInt(process.env.UPLOAD_MAX_SIZE_MB || '5', 10)) * 1024 * 1024,
-  },
-
-  smtp: {
-    host: process.env.SMTP_HOST || '',
-    port: parseInt(process.env.SMTP_PORT || '587', 10),
-    secure: process.env.SMTP_SECURE === 'true',
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || 'InstiSolve Support <no-reply@instisolve.edu>',
   },
 };
 

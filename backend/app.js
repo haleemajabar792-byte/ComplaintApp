@@ -15,8 +15,6 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth');
 const complaintRoutes = require('./routes/complaints');
 const adminRoutes = require('./routes/admin');
-const feedbackRoutes = require('./routes/feedback');
-const notificationRoutes = require('./routes/notifications');
 const metaRoutes = require('./routes/meta');
 
 const app = express();
@@ -142,8 +140,6 @@ app.use('/api', apiLimiter);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/complaints', complaintRoutes);
 app.use('/api/v1/admin', adminRoutes);
-app.use('/api/v1/feedback', feedbackRoutes);
-app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1', metaRoutes);
 
 // 404 & centralized error handler

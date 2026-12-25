@@ -40,11 +40,11 @@ async function authenticate(req, res, next) {
     req.user = {
       id: user.id,
       name: user.name,
+      username: user.username,
       email: user.email,
       role: user.role,
       departmentId: user.department_id,
       institute: user.institute,
-      emailVerified: Boolean(user.email_verified),
     };
     req.userId = user.id;
     req.userType = user.role;

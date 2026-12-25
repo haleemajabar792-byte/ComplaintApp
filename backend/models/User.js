@@ -5,12 +5,27 @@ const pool = require('../config/db');
 
 const USER_PUBLIC_COLUMNS = `
   u.id, u.role_id, r.name AS role, u.department_id, d.name AS department_name,
-  u.name, u.roll_number, u.email, u.phone, u.institute, u.program, u.semester,
+  u.name, u.username, u.roll_number, u.email, u.phone, u.institute, u.program, u.semester,
   u.email_verified, u.email_verified_at, u.is_active, u.is_blocked,
   u.notify_push, u.notify_email, u.last_login_at, u.created_at, u.updated_at, u.deleted_at
 `;
 
 class User {
+  static async findByUsername(username) {
+    const normalized = String(username || '').trim().toLowerCase();
+    if (!normalized) return null;
+    const [rows] = await pool.query(
+      `SELECT ${USER_PUBLIC_COLUMNS}, u.password_hash, u.failed_login_attempts, u.locked_until, u.push_token
+       FROM users u
+       INNER JOIN roles r ON u.role_id = r.id
+       LEFT JOIN departments d ON u.department_id = d.id
+       WHERE u.username = ? AND u.deleted_at IS NULL
+       LIMIT 1`,
+      [normalized]
+    );
+    return rows[0] || null;
+  }
+
   static async findByEmail(email) {
     const normalized = String(email || '').toLowerCase().trim();
     const [rows] = await pool.query(
@@ -69,31 +84,36 @@ class User {
     roleName = 'student',
     departmentId = null,
     name,
+    username,
     rollNumber = null,
-    email,
+    email = null,
     phone = null,
     institute = null,
     program = null,
     semester = null,
     passwordHash,
-    emailVerified = 0,
+    emailVerified = 1,
   }) {
     const roleId = await this.getRoleId(roleName);
     if (!roleId) {
       throw new Error(`Invalid role: ${roleName}`);
     }
+    if (!username) {
+      throw new Error('Username is required');
+    }
 
     const [result] = await pool.query(
       `INSERT INTO users (
-         role_id, department_id, name, roll_number, email, phone, institute,
+         role_id, department_id, name, username, roll_number, email, phone, institute,
          program, semester, password_hash, email_verified, email_verified_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         roleId,
         departmentId || null,
         name,
+        String(username).trim().toLowerCase(),
         rollNumber || null,
-        email.toLowerCase().trim(),
+        email ? String(email).toLowerCase().trim() : null,
         phone || null,
         institute || null,
         program || null,

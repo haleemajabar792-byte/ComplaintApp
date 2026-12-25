@@ -19,7 +19,7 @@ router.post(
   '/login',
   authLimiter,
   [
-    body('email').trim().isEmail().withMessage('Valid email is required.').normalizeEmail(),
+    body('username').trim().isLength({ min: 3, max: 30 }).withMessage('Username is required.'),
     body('password').notEmpty().withMessage('Password is required.'),
   ],
   validate,
@@ -125,14 +125,6 @@ router.patch(
   [param('id').isInt({ min: 1 }).withMessage('Invalid user ID.')],
   validate,
   adminController.updateUserStatus
-);
-
-router.post(
-  '/invites',
-  authorizeRoles('super_admin'),
-  [body('role').optional().isIn(['admin', 'department_head'])],
-  validate,
-  adminController.createInvite
 );
 
 router.get('/audit-logs', authorizeRoles('admin', 'super_admin'), adminController.listAuditLogs);
