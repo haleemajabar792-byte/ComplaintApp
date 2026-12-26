@@ -68,3 +68,15 @@
   - `frontend/context/AuthContext.js`: `logout()` and `handleForceLogout()` call `clearAuthHeader()`, `clearSession()`, and reset `user`/`unreadCount` state so `Navigation.js` immediately switches to `AuthStack` (Android back button cannot return).
   - Confirmed both `ProfileScreen.js` and `admin/SettingsScreen.js` `Alert.alert` confirm callbacks invoke `logout()`.
 - **Wording ("Ticket" -> "Complaint"):** Updated `Navigation.js` tabs (`New Complaint`, `My Complaints`), `ComplaintDetailScreen.js`, `MyComplaintsScreen.js`, `SubmitComplaintScreen.js`, `AllComplaintsScreen.js`, `ComplaintDetailAdminScreen.js`, `DashboardScreen.js`, and `DepartmentsScreen.js`. Internal DB/API/style identifiers (`ticketNumber`, `ticket_number`, `styles.ticket`, `styles.ticketNum`) left unchanged.
+
+
+## Expo Go Push Error & Android Nav Bar Fix — DONE
+- **Removed `expo-notifications`:**
+  - Deleted `frontend/utils/notifications.js`.
+  - Updated `frontend/context/AuthContext.js` (removed `configureNotificationHandler`, `syncPushToken` / `POST /notifications/push-token`, and `triggerLocalNotification`). Kept in-app `unreadCount` + `GET /notifications` badge/list working.
+  - Updated `frontend/app.json` (removed `POST_NOTIFICATIONS` permission and `expo-notifications` plugin; added `androidNavigationBar` dark style `#0f1623`).
+  - Uninstalled `expo-notifications` (`npm uninstall expo-notifications`).
+- **Fixed Android bottom tab bar & safe-area insets:**
+  - `frontend/Navigation.js` (`StudentTabs`) and `frontend/screens/admin/AdminTabNavigator.js` (`AdminTabs`) now use `useSafeAreaInsets()` with `height: 60 + insets.bottom`, `paddingBottom: insets.bottom > 0 ? insets.bottom + 6 : 8`, `paddingTop: 6`, `#0f1623` background, and top border.
+  - Added `'bottom'` safe-area edge to non-tab stack screens `frontend/screens/NotificationsScreen.js` and `frontend/screens/admin/SettingsScreen.js`.
+  - Verified existing `SafeAreaProvider` root wrapper, `SafeAreaView` edges across screens, scroll `paddingBottom` (`24–40`), and `KeyboardAvoidingView` + `keyboardShouldPersistTaps="handled"` on Login, Register, AdminLogin, ForgotPassword, and SubmitComplaint forms.

@@ -2,6 +2,7 @@ import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import DashboardScreen from './DashboardScreen';
 import AllComplaintsScreen from './AllComplaintsScreen';
@@ -26,6 +27,9 @@ function ComplaintsStack() {
 }
 
 function AdminTabs() {
+  const insets = useSafeAreaInsets();
+  const tabBarPaddingBottom = insets.bottom > 0 ? insets.bottom + 6 : 8;
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -36,8 +40,8 @@ function AdminTabs() {
           backgroundColor: '#0f1623',
           borderTopWidth: 1,
           borderTopColor: COLORS.border,
-          height: 66,
-          paddingBottom: 8,
+          height: 60 + insets.bottom,
+          paddingBottom: tabBarPaddingBottom,
           paddingTop: 6,
         },
         tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },

@@ -13,11 +13,6 @@ import {
   saveSession,
   updateStoredUser,
 } from '../utils/auth';
-import {
-  configureNotificationHandler,
-  registerForPushNotificationsAsync,
-  triggerLocalNotification,
-} from '../utils/notifications';
 
 const AuthContext = createContext(null);
 
@@ -34,7 +29,6 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    configureNotificationHandler();
     setUnauthorizedHandler(handleForceLogout);
 
     (async () => {
@@ -59,31 +53,12 @@ export function AuthProvider({ children }) {
     })();
   }, [handleForceLogout]);
 
-  const syncPushToken = useCallback(async () => {
-    const pushToken = await registerForPushNotificationsAsync();
-    if (pushToken) {
-      try {
-        await apiClient.post('/notifications/push-token', { pushToken });
-      } catch {
-        // Non-blocking
-      }
-    }
-  }, []);
-
   const refreshUnreadCount = useCallback(async () => {
     if (!user) return;
     try {
       const res = await apiClient.get('/notifications', { params: { limit: 1 } });
       const count = res.data?.unreadCount ?? 0;
-      setUnreadCount((prev) => {
-        if (count > prev && prev >= 0 && res.data?.notifications?.[0]) {
-          const latest = res.data.notifications[0];
-          if (!latest.is_read) {
-            triggerLocalNotification(latest.title, latest.message);
-          }
-        }
-        return count;
-      });
+      setUnreadCount(count);
     } catch {
       // Ignore offline errors for badge poll
     }
@@ -91,7 +66,6 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (user) {
-      syncPushToken();
       refreshUnreadCount();
     }
   }, [user?.id]);

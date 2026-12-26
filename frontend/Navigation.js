@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from './context/AuthContext';
 import { COLORS } from './theme/theme';
@@ -27,6 +28,9 @@ const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
 function StudentTabs() {
+  const insets = useSafeAreaInsets();
+  const tabBarPaddingBottom = insets.bottom > 0 ? insets.bottom + 6 : 8;
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -37,8 +41,8 @@ function StudentTabs() {
           backgroundColor: '#0f1623',
           borderTopWidth: 1,
           borderTopColor: COLORS.border,
-          height: 66,
-          paddingBottom: 8,
+          height: 60 + insets.bottom,
+          paddingBottom: tabBarPaddingBottom,
           paddingTop: 6,
         },
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
